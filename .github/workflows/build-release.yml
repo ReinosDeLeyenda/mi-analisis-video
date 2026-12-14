@@ -78,14 +78,19 @@ jobs:
           cd dist
           zip -r "${{ matrix.name }}.zip" "${{ matrix.name }}.app"
 
-      - name: Descargar paquete opcional FFmpeg + FFprobe (Windows)
+      - name: Instalar FFmpeg en Windows
+        if: matrix.os == 'windows-latest'
+        uses: FedericoCarboni/setup-ffmpeg@v3
+        with:
+          ffmpeg-version: release
+
+      - name: Empaquetar paquete opcional FFmpeg + FFprobe (Windows)
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
-          Invoke-WebRequest -Uri "https://github.com" -OutFile "ffmpeg-temp.zip"
-          Expand-Archive -Path "ffmpeg-temp.zip" -DestinationPath "ffmpeg-extracted" -Force
+          $ffDir = Split-Path (Get-Command ffmpeg).Source
           New-Item -ItemType Directory -Force -Path "ffmpeg-pack" | Out-Null
-          Get-ChildItem -Path "ffmpeg-extracted" -Recurse -Include "ffmpeg.exe","ffprobe.exe" | Copy-Item -Destination "ffmpeg-pack"
+          Copy-Item "$ffDir\ffmpeg.exe", "$ffDir\ffprobe.exe" -Destination "ffmpeg-pack"
           Compress-Archive -Path "ffmpeg-pack\*" -DestinationPath "dist\ffmpeg-windows-x64.zip" -Force
 
       - name: Subir artefacto compilado
