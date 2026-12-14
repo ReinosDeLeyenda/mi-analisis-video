@@ -69,6 +69,39 @@ class VideoAuditorApp:
         ruta_cens = re.sub(r'^/(?:Users|home)/[^/]+', '~', ruta_cens)
         return ruta_cens
 
+    def detectar_saltos_tiempo(self, ruta_video, umbral_seg=20.0):
+        """Revisa timestamps de keyframes para detectar cortes/saltos bruscos en el vídeo."""
+        saltos = []
+        cmd = [
+            "ffprobe", "-v", "error",
+            "-select_streams", "v:0",
+            "-skip_frame", "nokey",
+            "-show_entries", "packet=pts_time",
+            "-of", "csv=p=0",
+            ruta_video
+        ]
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=30, creationflags=self._subprocess_flags())
+            if res.returncode != 0:
+                return saltos
+            prev_t = None
+            for linea in res.stdout.splitlines():
+                val = linea.strip().rstrip(",")
+                if not val or val == "N/A":
+                    continue
+                try:
+                    t = float(val)
+                except ValueError:
+                    continue
+                if prev_t is not None:
+                    diff = t - prev_t
+                    if diff > umbral_seg or diff <= 0:
+                        saltos.append((prev_t, t, diff))
+                prev_t = t
+        except Exception:
+            pass
+        return saltos
+
     def init_db(self):
         with sqlite3.connect(DB_FILE) as conn:
             conn.execute("""
@@ -212,6 +245,7 @@ class VideoAuditorApp:
         self.menu_tabla.add_command(label="▶ Reproducir vídeo", command=lambda: self.abrir_video_seleccionado(None))
         self.menu_tabla.add_separator()
         self.menu_tabla.add_command(label="📊 Ver gráfica de ondas", command=self.ver_ondas_seleccionado)
+        self.menu_tabla.add_command(label="🔧 Reparar índice (Remux MKV)", command=self.reparar_seleccionado)
 
         scroll_y = ttk.Scrollbar(frame_tabla, orient=tk.VERTICAL, command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll_y.set)
@@ -239,6 +273,36 @@ class VideoAuditorApp:
             os.startfile(os.path.dirname(ruta))
         else:
             messagebox.showwarning("No encontrado", "Ni el archivo ni su carpeta existen ya en esa ruta.")
+
+    def reparar_seleccionado(self):
+        item = self.tree.selection()
+        if not item:
+            return
+        ruta = os.path.normpath(self.rutas_reales_tree.get(item[0], self.tree.item(item[0], "values")[1]))
+        if os.path.exists(ruta):
+            self.reparar_archivo_remux(ruta)
+
+    def reparar_archivo_remux(self, ruta_origen):
+        p = Path(ruta_origen)
+        ruta_salida = str(p.with_name(f"{p.stem}_REPARADO.mkv"))
+        self.var_estado.set(f"🔧 Reparando índice MKV de: {p.name}...")
+
+        def _worker():
+            cmd = ["ffmpeg", "-y", "-v", "error", "-i", ruta_origen, "-map", "0", "-c", "copy", ruta_salida]
+            try:
+                res = subprocess.run(cmd, capture_output=True, text=True, timeout=300, creationflags=self._subprocess_flags())
+                if res.returncode == 0 and os.path.exists(ruta_salida):
+                    self.root.after(0, lambda: self.var_estado.set(f"✅ Índice reparado: {os.path.basename(ruta_salida)}"))
+                    self.root.after(0, lambda: messagebox.showinfo("Reparación completada", f"Se ha creado el archivo con índice reconstruido:\n\n{self.censurar_ruta(ruta_salida)}"))
+                    if os.name == "nt":
+                        subprocess.Popen(["explorer", "/select,", ruta_salida])
+                else:
+                    err = res.stderr.strip()[:250] if res.stderr else "Error desconocido"
+                    self.root.after(0, lambda: messagebox.showerror("Error al reparar", f"No se pudo reconstruir el contenedor:\n{err}"))
+            except Exception as e:
+                self.root.after(0, lambda: messagebox.showerror("Error", str(e)))
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def ver_ondas_seleccionado(self):
         item = self.tree.selection()
@@ -370,7 +434,10 @@ class VideoAuditorApp:
             nombre = os.path.basename(vid)
             notebook.add(tab, text=nombre[:28])
 
-            ttk.Label(tab, text=f"Archivo: {self.censurar_ruta(vid)}", font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(0, 6))
+            header_tab = ttk.Frame(tab)
+            header_tab.pack(fill=tk.X, pady=(0, 6))
+            ttk.Label(header_tab, text=f"Archivo: {self.censurar_ruta(vid)}", font=("Segoe UI", 9, "bold")).pack(side=tk.LEFT)
+            ttk.Button(header_tab, text="🔧 Reparar Índice (Remux)", command=lambda v=vid: self.reparar_archivo_remux(v)).pack(side=tk.RIGHT)
 
             # Obtener duración y lista de pistas de audio individuales
             duracion_seg = 0.0
@@ -453,6 +520,15 @@ class VideoAuditorApp:
                                 ultimo_t = int(m_time.group(1))*3600 + int(m_time.group(2))*60 + float(m_time.group(3))
                             elif linea.strip() and not any(fp in linea for fp in FALSOS_POSITIVOS):
                                 tiempos_fallo.append(ultimo_t)
+
+                        if a_idx == 0:
+                            saltos_vid = self.detectar_saltos_tiempo(vid, umbral_seg=12.0)
+                            for t_ini, t_fin, diff in saltos_vid:
+                                x_s = 10 + (t_ini / duracion_seg) * ancho_w
+                                canvas.create_line(x_s, 4, x_s, y_eje, fill="#ff8c00", width=2, dash=(4, 2))
+                                m1, s1 = divmod(int(t_ini), 60)
+                                m2, s2 = divmod(int(t_fin), 60)
+                                canvas.create_text(x_s + 4, 28, text=f"SALTO {m1}:{s1:02d}->{m2}:{s2:02d}", anchor="nw", fill="#d96b00", font=("Segoe UI", 8, "bold"))
 
                         for t_err in set(int(t) for t in tiempos_fallo):
                             x_err = 10 + (t_err / duracion_seg) * ancho_w
@@ -738,6 +814,13 @@ class VideoAuditorApp:
                 except subprocess.TimeoutExpired:
                     problemas.append(f"[{pct}%] Timeout/Congelación en min {int(seg_inicio//60)}")
                     break
+
+        if paso_pct > 0 and tiene_video and not self.stop_event.is_set():
+            saltos = self.detectar_saltos_tiempo(ruta_video, umbral_seg=12.0)
+            for t_ini, t_fin, diff in saltos:
+                m1, s1 = divmod(int(t_ini), 60)
+                m2, s2 = divmod(int(t_fin), 60)
+                problemas.append(f"Salto temporal ({m1}:{s1:02d} -> {m2}:{s2:02d}, -{int(diff)}s)")
 
         if problemas:
             return ruta_video, tamano, "CON_ERRORES", " | ".join(problemas)
