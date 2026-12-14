@@ -49,6 +49,7 @@ class VideoAuditorApp:
         self.rutas = []
         self.cola_prioritaria = []
         self.ondas_imagenes = []
+        self.rutas_reales_tree = {}
         self.escaneando = False
         self.stop_event = threading.Event()
         self.db_lock = threading.Lock()
@@ -60,6 +61,13 @@ class VideoAuditorApp:
         self.restaurar_estado_ui()
 
         self.root.protocol("WM_DELETE_WINDOW", self.al_cerrar)
+
+    def censurar_ruta(self, ruta):
+        import re
+        # Censura desde la unidad/raíz hasta el nombre de usuario (Windows: C:\Users\nombre\... | Linux/Mac: /home/nombre/... o /Users/nombre/...)
+        ruta_cens = re.sub(r'^[A-Za-z]:\\Users\\[^\\]+', '~', ruta, flags=re.IGNORECASE)
+        ruta_cens = re.sub(r'^/(?:Users|home)/[^/]+', '~', ruta_cens)
+        return ruta_cens
 
     def init_db(self):
         with sqlite3.connect(DB_FILE) as conn:
@@ -221,7 +229,7 @@ class VideoAuditorApp:
         item = self.tree.selection()
         if not item:
             return
-        ruta = os.path.normpath(self.tree.item(item[0], "values")[1])
+        ruta = os.path.normpath(self.rutas_reales_tree.get(item[0], self.tree.item(item[0], "values")[1]))
         if os.path.exists(ruta):
             if os.name == "nt":
                 subprocess.Popen(["explorer", "/select,", ruta])
@@ -236,7 +244,7 @@ class VideoAuditorApp:
         item = self.tree.selection()
         if not item:
             return
-        ruta = os.path.normpath(self.tree.item(item[0], "values")[1])
+        ruta = os.path.normpath(self.rutas_reales_tree.get(item[0], self.tree.item(item[0], "values")[1]))
         if os.path.exists(ruta):
             self.mostrar_grafica_ondas([ruta])
 
@@ -244,9 +252,13 @@ class VideoAuditorApp:
         item = self.tree.selection()
         if not item:
             return
-        ruta = self.tree.item(item[0], "values")[1]
+        ruta = self.rutas_reales_tree.get(item[0], self.tree.item(item[0], "values")[1])
         if os.path.exists(ruta):
             os.startfile(ruta)
+
+    def _insertar_fila_tabla(self, estado, ruta, detalle):
+        iid = self.tree.insert("", 0, values=(estado, self.censurar_ruta(ruta), detalle))
+        self.rutas_reales_tree[iid] = ruta
 
     def restaurar_estado_ui(self):
         self.rutas = self.config.get("rutas", [])
@@ -262,7 +274,7 @@ class VideoAuditorApp:
         errores_previos = 0
         for ruta, (_, estado, detalle) in analizados.items():
             if estado != "OK":
-                self.tree.insert("", tk.END, values=(estado, ruta, detalle))
+                iid = self.tree.insert("", tk.END, values=(estado, self.censurar_ruta(ruta), detalle)); self.rutas_reales_tree[iid] = ruta
                 errores_previos += 1
 
         if analizados:
@@ -339,7 +351,7 @@ class VideoAuditorApp:
             ruta, tam, estado, detalle = self.analizar_video_individual(vid, tam, paso_pct, seg_muestra, hwaccel)
             self.guardar_resultado_db(ruta, tam, estado, detalle)
             if estado != "OK":
-                self.root.after(0, lambda e=estado, r=ruta, d=detalle: self.tree.insert("", 0, values=(e, r, d)))
+                self.root.after(0, lambda e=estado, r=ruta, d=detalle: self._insertar_fila_tabla(e, r, d))
         self.root.after(0, lambda v=videos: self.mostrar_grafica_ondas(v))
 
     def mostrar_grafica_ondas(self, videos):
@@ -358,7 +370,7 @@ class VideoAuditorApp:
             nombre = os.path.basename(vid)
             notebook.add(tab, text=nombre[:28])
 
-            ttk.Label(tab, text=f"Archivo: {vid}", font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(0, 6))
+            ttk.Label(tab, text=f"Archivo: {self.censurar_ruta(vid)}", font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(0, 6))
 
             # Obtener duración y lista de pistas de audio individuales
             duracion_seg = 0.0
@@ -409,7 +421,7 @@ class VideoAuditorApp:
                             dur_pista = int(p_t[0])*3600 + int(p_t[1])*60 + float(p_t[2])
                         except Exception:
                             pass
-                    if duracion_seg > 0 and 0 < dur_pista < (duracion_seg - 5):
+                    if duracion_seg > 0 and 0 < dur_pista < (duracion_seg - 120):
                         ancho_real = max(20, int(ancho_w * (dur_pista / duracion_seg)))
                         img_recortada = os.path.join(temp_dir, f"onda_rec_{idx}_a{a_idx}_{os.getpid()}.png")
                         subprocess.run(
@@ -420,7 +432,7 @@ class VideoAuditorApp:
                             foto = tk.PhotoImage(file=img_recortada)
                             self.ondas_imagenes.append(foto)
                     canvas.create_image(10, 4, anchor="nw", image=foto)
-                    if duracion_seg > 0 and 0 < dur_pista < (duracion_seg - 5):
+                    if duracion_seg > 0 and 0 < dur_pista < (duracion_seg - 120):
                         x_corte = 10 + max(20, int(ancho_w * (dur_pista / duracion_seg)))
                         canvas.create_line(x_corte, 4, x_corte, alto_pista + 8, fill="red", width=2)
                         canvas.create_text(x_corte + 4, 14, text=f"FIN AUDIO ({int(dur_pista//60)}:{int(dur_pista%60):02d})", anchor="nw", fill="red", font=("Segoe UI", 8, "bold"))
@@ -450,7 +462,7 @@ class VideoAuditorApp:
                         paso_min = 1 if total_min <= 20 else (2 if total_min <= 45 else (5 if total_min <= 120 else 10))
                         for m in range(0, total_min + 1):
                             x = 10 + ((m * 60) / duracion_seg) * ancho_w
-                            if x > 10 + ancho_w - 25:
+                            if x > 10 + ancho_w - 42:
                                 break
                             if m % paso_min == 0:
                                 canvas.create_line(x, y_eje, x, y_eje + 7, fill="#111111", width=1.5)
@@ -508,7 +520,7 @@ class VideoAuditorApp:
         with open(archivo, "w", newline="", encoding="utf-8-sig") as f:
             writer = csv.writer(f, delimiter=";")
             writer.writerow(["Estado", "Ruta del Archivo", "Detalle del Error", "Fecha Análisis"])
-            writer.writerows(filas)
+            writer.writerows([(e, self.censurar_ruta(r), d, f_an) for e, r, d, f_an in filas])
 
         messagebox.showinfo("Exportado", f"Se exportaron {len(filas)} registros con errores.")
 
@@ -548,7 +560,7 @@ class VideoAuditorApp:
                 ruta, tam, estado, detalle = self.analizar_video_individual(vid, tam, paso_pct, seg_muestra, hwaccel)
                 self.guardar_resultado_db(ruta, tam, estado, detalle)
                 if estado != "OK":
-                    self.root.after(0, lambda e=estado, r=ruta, d=detalle: self.tree.insert("", 0, values=(e, r, d)))
+                    self.root.after(0, lambda e=estado, r=ruta, d=detalle: self._insertar_fila_tabla(e, r, d))
             self.root.after(0, lambda v=prioritarios: self.mostrar_grafica_ondas(v))
             if solo_prioritarios and not self.rutas:
                 self.finalizar_escaneo_ui(f"Análisis prioritario y gráfica de ondas listos ({len(prioritarios)} archivo(s)).")
@@ -622,7 +634,7 @@ class VideoAuditorApp:
                 procesados += 1
                 if estado != "OK":
                     errores_nuevos += 1
-                    self.root.after(0, lambda e=estado, r=ruta, d=detalle: self.tree.insert("", 0, values=(e, r, d)))
+                    self.root.after(0, lambda e=estado, r=ruta, d=detalle: self._insertar_fila_tabla(e, r, d))
 
                 msg = f"Analizando: {procesados}/{total_pendientes} (Saltados: {saltados}) | Fallos reales: {errores_nuevos}"
                 self.root.after(0, lambda p=procesados, m=msg: self.actualizar_barra(p, m))
@@ -676,7 +688,7 @@ class VideoAuditorApp:
                                 dur_a = int(partes[0])*3600 + int(partes[1])*60 + float(partes[2])
                             except Exception:
                                 pass
-                    if dur_a > 0 and (duracion - dur_a) > 10:
+                    if dur_a > 0 and (duracion - dur_a) > 120:
                         lang = s.get("tags", {}).get("language", f"#{idx_s}").upper()
                         problemas.append(f"Audio [{lang}] incompleto ({int(dur_a//60)}:{int(dur_a%60):02d} vs vídeo {int(duracion//60)}:{int(duracion%60):02d})")
 
