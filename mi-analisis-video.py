@@ -39,6 +39,18 @@ FALSOS_POSITIVOS = (
     "number of reference frames"
 )
 
+MICRO_ERRORES_AUDIO = (
+    "big_values too big",
+    "invalid block type",
+    "invalid frame size",
+    "invalid bitstream id",
+    "error decoding the audio block",
+    "new coupling coordinates must be present",
+    "Error while decoding MPEG audio frame",
+    "unable to determine channel mode",
+    "new bit allocation info must be present"
+)
+
 class VideoAuditorApp:
     def __init__(self, root):
         self.root = root
@@ -121,7 +133,7 @@ class VideoAuditorApp:
             "paso_porcentaje": 10,
             "segundos_muestra": 2,
             "hwaccel": "auto",
-            "hilos": 4
+            "hilos": 4, "ignorar_microerrores": True
         }
         if os.path.exists(CONFIG_FILE):
             try:
@@ -136,7 +148,7 @@ class VideoAuditorApp:
         self.config["paso_porcentaje"] = int(self.var_porcentaje.get())
         self.config["segundos_muestra"] = int(self.var_segundos.get())
         self.config["hwaccel"] = self.var_hwaccel.get()
-        self.config["hilos"] = int(self.var_hilos.get())
+        self.config["hilos"] = int(self.var_hilos.get()); self.config["ignorar_microerrores"] = bool(self.var_ignorar_micro.get())
         with open(CONFIG_FILE, "w", encoding="utf-8") as f:
             json.dump(self.config, f, indent=4, ensure_ascii=False)
 
@@ -160,14 +172,18 @@ class VideoAuditorApp:
         main_frame = ttk.Frame(self.root, padding="10")
         main_frame.pack(fill=tk.BOTH, expand=True)
 
-        frame_rutas = ttk.LabelFrame(main_frame, text="1. Discos duros o carpetas a analizar (Arrastra vídeos aquí)", padding="8")
+        top_container = ttk.Frame(main_frame)
+        top_container.pack(fill=tk.X, pady=(0, 8))
+
+        # Columna Izquierda: Discos / Carpetas
+        frame_rutas = ttk.LabelFrame(top_container, text="1. Discos o carpetas (Arrastra vídeos aquí)", padding="8")
         if HAS_DND:
             frame_rutas.drop_target_register(DND_FILES)
             frame_rutas.dnd_bind("<<Drop>>", self.al_soltar_archivos)
-        frame_rutas.pack(fill=tk.X, pady=(0, 8))
+        frame_rutas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 8))
 
-        self.listbox_rutas = tk.Listbox(frame_rutas, height=4, selectmode=tk.EXTENDED)
-        self.listbox_rutas.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 8))
+        self.listbox_rutas = tk.Listbox(frame_rutas, height=4, width=32, selectmode=tk.EXTENDED)
+        self.listbox_rutas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 6))
         if HAS_DND:
             self.listbox_rutas.drop_target_register(DND_FILES)
             self.listbox_rutas.dnd_bind("<<Drop>>", self.al_soltar_archivos)
@@ -175,51 +191,62 @@ class VideoAuditorApp:
         btn_rutas_frame = ttk.Frame(frame_rutas)
         btn_rutas_frame.pack(side=tk.RIGHT, fill=tk.Y)
 
-        ttk.Button(btn_rutas_frame, text="+ Añadir Carpeta/Disco", command=self.agregar_ruta).pack(fill=tk.X, pady=2)
-        ttk.Button(btn_rutas_frame, text="+ Añadir Todos los Discos", command=self.agregar_todos_los_discos).pack(fill=tk.X, pady=2)
-        ttk.Button(btn_rutas_frame, text="- Quitar Seleccionada", command=self.quitar_ruta).pack(fill=tk.X, pady=2)
+        ttk.Button(btn_rutas_frame, text="+ Carpeta/Disco", command=self.agregar_ruta).pack(fill=tk.X, pady=2)
+        ttk.Button(btn_rutas_frame, text="+ Todos los Discos", command=self.agregar_todos_los_discos).pack(fill=tk.X, pady=2)
+        ttk.Button(btn_rutas_frame, text="- Quitar", command=self.quitar_ruta).pack(fill=tk.X, pady=2)
 
-        frame_params = ttk.LabelFrame(main_frame, text="2. Configuración de análisis y aceleración", padding="8")
-        frame_params.pack(fill=tk.X, pady=(0, 8))
+        # Columna Central: Los 5 botones de control en vertical entre discos y configuración
+        frame_ctrl = ttk.LabelFrame(top_container, text="Acciones", padding="6")
+        frame_ctrl.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 8))
 
-        ttk.Label(frame_params, text="Muestreo (%):").grid(row=0, column=0, padx=5, sticky="w")
-        self.var_porcentaje = tk.StringVar()
-        combo_pct = ttk.Combobox(frame_params, textvariable=self.var_porcentaje, width=8, state="readonly",
-                                 values=["0", "5", "10", "20", "25", "50", "100"])
-        combo_pct.grid(row=0, column=1, padx=5)
-        ttk.Label(frame_params, text="(0=Solo cabecera/audio, 10=Cada 10%, 100=Completo)").grid(row=0, column=2, padx=5, sticky="w")
-
-        ttk.Label(frame_params, text="Segundos/muestra:").grid(row=0, column=3, padx=(15, 5), sticky="w")
-        self.var_segundos = tk.StringVar()
-        ttk.Spinbox(frame_params, from_=1, to=30, textvariable=self.var_segundos, width=5).grid(row=0, column=4, padx=5)
-
-        ttk.Label(frame_params, text="Aceleración GPU:").grid(row=1, column=0, padx=5, pady=(8, 0), sticky="w")
-        self.var_hwaccel = tk.StringVar()
-        combo_hw = ttk.Combobox(frame_params, textvariable=self.var_hwaccel, width=12, state="readonly",
-                                values=["auto", "cuda", "d3d11va", "vaapi", "videotoolbox", "none"])
-        combo_hw.grid(row=1, column=1, padx=5, pady=(8, 0))
-
-        ttk.Label(frame_params, text="Hilos simultáneos:").grid(row=1, column=3, padx=(15, 5), pady=(8, 0), sticky="w")
-        self.var_hilos = tk.StringVar()
-        ttk.Spinbox(frame_params, from_=1, to=16, textvariable=self.var_hilos, width=5).grid(row=1, column=4, padx=5, pady=(8, 0))
-
-        frame_ctrl = ttk.Frame(main_frame)
-        frame_ctrl.pack(fill=tk.X, pady=(0, 8))
-
-        self.btn_iniciar = ttk.Button(frame_ctrl, text="▶ Iniciar / Reanudar Análisis", command=self.iniciar_escaneo)
-        self.btn_iniciar.pack(side=tk.LEFT, padx=(0, 5))
+        self.btn_iniciar = ttk.Button(frame_ctrl, text="▶ Iniciar / Reanudar", command=self.iniciar_escaneo)
+        self.btn_iniciar.pack(fill=tk.X, pady=1)
 
         self.btn_detener = ttk.Button(frame_ctrl, text="⏸ Pausar / Detener", command=self.detener_escaneo, state=tk.DISABLED)
-        self.btn_detener.pack(side=tk.LEFT, padx=5)
+        self.btn_detener.pack(fill=tk.X, pady=1)
 
-        self.btn_reiniciar = ttk.Button(frame_ctrl, text="🗑 Borrar Progreso Guardado", command=self.borrar_progreso)
-        self.btn_reiniciar.pack(side=tk.LEFT, padx=5)
+        self.btn_reanalizar = ttk.Button(frame_ctrl, text="🔄 Reanalizar Selec.", command=self.reanalizar_seleccionado)
+        self.btn_reanalizar.pack(fill=tk.X, pady=1)
 
-        self.btn_reanalizar = ttk.Button(frame_ctrl, text="🔄 Reanalizar Seleccionado", command=self.reanalizar_seleccionado)
-        self.btn_reanalizar.pack(side=tk.LEFT, padx=5)
+        self.btn_reiniciar = ttk.Button(frame_ctrl, text="🗑 Borrar Progreso", command=self.borrar_progreso)
+        self.btn_reiniciar.pack(fill=tk.X, pady=1)
 
-        self.btn_exportar = ttk.Button(frame_ctrl, text="💾 Exportar Errores a CSV", command=self.exportar_csv)
-        self.btn_exportar.pack(side=tk.RIGHT)
+        self.btn_exportar = ttk.Button(frame_ctrl, text="💾 Exportar CSV", command=self.exportar_csv)
+        self.btn_exportar.pack(fill=tk.X, pady=1)
+
+        # Columna Derecha: Configuración compacta aprovechando el espacio libre
+        frame_params = ttk.LabelFrame(top_container, text="2. Configuración de análisis y aceleración", padding="8")
+        frame_params.pack(side=tk.RIGHT, fill=tk.BOTH)
+
+        ttk.Label(frame_params, text="Muestreo (%):").grid(row=0, column=0, padx=4, pady=2, sticky="w")
+        self.var_porcentaje = tk.StringVar()
+        combo_pct = ttk.Combobox(frame_params, textvariable=self.var_porcentaje, width=7, state="readonly",
+                                 values=["0", "5", "10", "20", "25", "50", "100"])
+        combo_pct.grid(row=0, column=1, padx=4, pady=2, sticky="w")
+
+        ttk.Label(frame_params, text="Segs/muestra:").grid(row=0, column=2, padx=(10, 4), pady=2, sticky="w")
+        self.var_segundos = tk.StringVar()
+        ttk.Spinbox(frame_params, from_=1, to=30, textvariable=self.var_segundos, width=5).grid(row=0, column=3, padx=4, pady=2, sticky="w")
+
+        ttk.Label(frame_params, text="Aceleración GPU:").grid(row=1, column=0, padx=4, pady=4, sticky="w")
+        self.var_hwaccel = tk.StringVar()
+        combo_hw = ttk.Combobox(frame_params, textvariable=self.var_hwaccel, width=10, state="readonly",
+                                values=["auto", "cuda", "d3d11va", "vaapi", "videotoolbox", "none"])
+        combo_hw.grid(row=1, column=1, padx=4, pady=4, sticky="w")
+
+        ttk.Label(frame_params, text="Hilos simultáneos:").grid(row=1, column=2, padx=(10, 4), pady=4, sticky="w")
+        self.var_hilos = tk.StringVar()
+        ttk.Spinbox(frame_params, from_=1, to=16, textvariable=self.var_hilos, width=5).grid(row=1, column=3, padx=4, pady=4, sticky="w")
+
+        ttk.Label(frame_params, text="Muestreo: 0%=Cabecera/audio | 10%=Cada 10% | 100%=Completo", foreground="#555555", font=("Segoe UI", 8)).grid(row=2, column=0, columnspan=4, padx=4, pady=(2, 4), sticky="w")
+
+        self.var_ignorar_micro = tk.BooleanVar(value=True)
+        ttk.Checkbutton(
+            frame_params,
+            text="Ignorar micro-errores imperceptibles de audio (1 paquete)",
+            variable=self.var_ignorar_micro,
+            command=self.al_cambiar_filtro_micro
+        ).grid(row=3, column=0, columnspan=4, padx=4, pady=(2, 0), sticky="w")
 
         self.var_estado = tk.StringVar(value="Listo para escanear.")
         ttk.Label(main_frame, textvariable=self.var_estado, font=("Segoe UI", 9, "bold")).pack(anchor="w")
@@ -383,11 +410,12 @@ class VideoAuditorApp:
         self.var_segundos.set(str(self.config.get("segundos_muestra", 2)))
         self.var_hwaccel.set(self.config.get("hwaccel", "auto"))
         self.var_hilos.set(str(self.config.get("hilos", 4)))
+        self.var_ignorar_micro.set(bool(self.config.get("ignorar_microerrores", True)))
 
         analizados = self.obtener_analizados_db()
         errores_previos = 0
         for ruta, (_, estado, detalle) in analizados.items():
-            if estado != "OK":
+            if estado != "OK" and not (self.var_ignorar_micro.get() and any(m in detalle for m in MICRO_ERRORES_AUDIO)):
                 iid = self.tree.insert("", tk.END, values=(estado, self.censurar_ruta(ruta), detalle)); self.rutas_reales_tree[iid] = ruta
                 errores_previos += 1
 
@@ -464,7 +492,7 @@ class VideoAuditorApp:
                 tam = -1
             ruta, tam, estado, detalle = self.analizar_video_individual(vid, tam, paso_pct, seg_muestra, hwaccel)
             self.guardar_resultado_db(ruta, tam, estado, detalle)
-            if estado != "OK":
+            if estado != "OK" and not (self.var_ignorar_micro.get() and any(m in detalle for m in MICRO_ERRORES_AUDIO)):
                 self.root.after(0, lambda e=estado, r=ruta, d=detalle: self._insertar_fila_tabla(e, r, d))
         self.root.after(0, lambda v=videos: self.mostrar_grafica_ondas(v))
 
@@ -610,6 +638,20 @@ class VideoAuditorApp:
                 else:
                     ttk.Label(tab, text=f"❌ Pista Audio #{a_idx + 1} [{idioma}] corrupta o ilegible.", foreground="red").pack(anchor="w")
 
+    def al_cambiar_filtro_micro(self):
+        self.guardar_config()
+        for item in self.tree.get_children():
+            self.tree.delete(item)
+        self.rutas_reales_tree.clear()
+        analizados = self.obtener_analizados_db()
+        ignorar = self.var_ignorar_micro.get()
+        for ruta, (_, estado, detalle) in analizados.items():
+            if estado != "OK":
+                if ignorar and any(m in detalle for m in MICRO_ERRORES_AUDIO):
+                    continue
+                iid = self.tree.insert("", tk.END, values=(estado, self.censurar_ruta(ruta), detalle))
+                self.rutas_reales_tree[iid] = ruta
+
     def agregar_ruta(self):
         carpeta = filedialog.askdirectory(title="Selecciona disco duro o carpeta con vídeos")
         if carpeta:
@@ -694,7 +736,7 @@ class VideoAuditorApp:
                     tam = -1
                 ruta, tam, estado, detalle = self.analizar_video_individual(vid, tam, paso_pct, seg_muestra, hwaccel)
                 self.guardar_resultado_db(ruta, tam, estado, detalle)
-                if estado != "OK":
+                if estado != "OK" and not (self.var_ignorar_micro.get() and any(m in detalle for m in MICRO_ERRORES_AUDIO)):
                     self.root.after(0, lambda e=estado, r=ruta, d=detalle: self._insertar_fila_tabla(e, r, d))
             self.root.after(0, lambda v=prioritarios: self.mostrar_grafica_ondas(v))
             if solo_prioritarios and not self.rutas:
@@ -767,7 +809,7 @@ class VideoAuditorApp:
                 self.guardar_resultado_db(ruta, tam, estado, detalle)
 
                 procesados += 1
-                if estado != "OK":
+                if estado != "OK" and not (self.var_ignorar_micro.get() and any(m in detalle for m in MICRO_ERRORES_AUDIO)):
                     errores_nuevos += 1
                     self.root.after(0, lambda e=estado, r=ruta, d=detalle: self._insertar_fila_tabla(e, r, d))
 
@@ -862,9 +904,10 @@ class VideoAuditorApp:
                     if hwaccel and ("CUDA" in res_ff.stderr or "hwaccel" in res_ff.stderr or "nvdec" in res_ff.stderr.lower()):
                         cmd_cpu = [x for x in cmd_ff if x not in ("-hwaccel", hwaccel)]
                         res_ff = subprocess.run(cmd_cpu, capture_output=True, text=True, timeout=60, creationflags=self._subprocess_flags())
+                    ignorados = FALSOS_POSITIVOS + (MICRO_ERRORES_AUDIO if self.var_ignorar_micro.get() else ())
                     lineas_reales = [
                         l for l in res_ff.stderr.splitlines()
-                        if l.strip() and not any(fp in l for fp in FALSOS_POSITIVOS)
+                        if l.strip() and not any(fp in l for fp in ignorados)
                     ]
                     if res_ff.returncode != 0 or lineas_reales:
                         err_linea = lineas_reales[0] if lineas_reales else "Fallo crítico de decodificación"
