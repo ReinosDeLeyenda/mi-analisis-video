@@ -659,7 +659,7 @@ class VideoAuditorApp:
         if not tiene_video:
             problemas.append("Sin pista de vídeo")
                 # Comprobar si alguna pista de audio es más corta que el vídeo (ej. audio de 36m en vídeo de 42m)
-        if duracion > 15 and tiene_audio:
+        if duracion > 15 and tiene_audio and Path(ruta_video).suffix.lower() != ".avi":
             for idx_s, s in enumerate(streams):
                 if s.get("codec_type") == "audio":
                     dur_a = 0.0
