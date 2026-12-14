@@ -5,7 +5,13 @@ import subprocess
 import threading
 import concurrent.futures
 import csv
+import tempfile
 import tkinter as tk
+try:
+    from tkinterdnd2 import DND_FILES, TkinterDnD
+    HAS_DND = True
+except ImportError:
+    HAS_DND = False
 from tkinter import ttk, filedialog, messagebox
 from pathlib import Path
 
@@ -41,6 +47,8 @@ class VideoAuditorApp:
         self.root.minsize(800, 580)
 
         self.rutas = []
+        self.cola_prioritaria = []
+        self.ondas_imagenes = []
         self.escaneando = False
         self.stop_event = threading.Event()
         self.db_lock = threading.Lock()
@@ -111,11 +119,17 @@ class VideoAuditorApp:
         main_frame = ttk.Frame(self.root, padding="10")
         main_frame.pack(fill=tk.BOTH, expand=True)
 
-        frame_rutas = ttk.LabelFrame(main_frame, text="1. Discos duros o carpetas a analizar", padding="8")
+        frame_rutas = ttk.LabelFrame(main_frame, text="1. Discos duros o carpetas a analizar (Arrastra vídeos aquí)", padding="8")
+        if HAS_DND:
+            frame_rutas.drop_target_register(DND_FILES)
+            frame_rutas.dnd_bind("<<Drop>>", self.al_soltar_archivos)
         frame_rutas.pack(fill=tk.X, pady=(0, 8))
 
         self.listbox_rutas = tk.Listbox(frame_rutas, height=4, selectmode=tk.EXTENDED)
         self.listbox_rutas.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 8))
+        if HAS_DND:
+            self.listbox_rutas.drop_target_register(DND_FILES)
+            self.listbox_rutas.dnd_bind("<<Drop>>", self.al_soltar_archivos)
 
         btn_rutas_frame = ttk.Frame(frame_rutas)
         btn_rutas_frame.pack(side=tk.RIGHT, fill=tk.Y)
@@ -251,6 +265,168 @@ class VideoAuditorApp:
         else:
             messagebox.showinfo("Sin cambios", "Todos los discos y rutas de red detectados ya estaban en la lista.")
 
+    def al_soltar_archivos(self, event):
+        elementos = self.root.tk.splitlist(event.data)
+        videos_soltados = []
+        for elem in elementos:
+            ruta = os.path.normpath(elem)
+            if os.path.isfile(ruta) and Path(ruta).suffix.lower() in EXTENSIONES:
+                if ruta not in self.cola_prioritaria:
+                    self.cola_prioritaria.append(ruta)
+                videos_soltados.append(ruta)
+            elif os.path.isdir(ruta):
+                if ruta not in self.rutas:
+                    self.rutas.append(ruta)
+                    self.listbox_rutas.insert(tk.END, ruta)
+                for r_dir, _, files in os.walk(ruta):
+                    for fl in files:
+                        if Path(fl).suffix.lower() in EXTENSIONES:
+                            fp = os.path.normpath(os.path.join(r_dir, fl))
+                            if fp not in self.cola_prioritaria:
+                                self.cola_prioritaria.append(fp)
+                            videos_soltados.append(fp)
+
+        self.guardar_config()
+        if videos_soltados:
+            self.var_estado.set(f"⚡ Analizando {len(videos_soltados)} vídeo(s) arrastrados y generando ondas...")
+            threading.Thread(target=self._procesar_drop_inmediato, args=(videos_soltados,), daemon=True).start()
+
+    def _procesar_drop_inmediato(self, videos):
+        paso_pct = int(self.var_porcentaje.get())
+        seg_muestra = int(self.var_segundos.get())
+        hwaccel = None if self.var_hwaccel.get() == "none" else self.var_hwaccel.get()
+        for vid in videos:
+            try:
+                tam = os.path.getsize(vid)
+            except OSError:
+                tam = -1
+            ruta, tam, estado, detalle = self.analizar_video_individual(vid, tam, paso_pct, seg_muestra, hwaccel)
+            self.guardar_resultado_db(ruta, tam, estado, detalle)
+            if estado != "OK":
+                self.root.after(0, lambda e=estado, r=ruta, d=detalle: self.tree.insert("", 0, values=(e, r, d)))
+        self.root.after(0, lambda v=videos: self.mostrar_grafica_ondas(v))
+
+    def mostrar_grafica_ondas(self, videos):
+        if not videos:
+            return
+        win = tk.Toplevel(self.root)
+        win.title("Gráfica de Ondas por Pista de Audio (Vídeos Arrastrados)")
+        win.geometry("880x620")
+
+        notebook = ttk.Notebook(win)
+        notebook.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
+
+        temp_dir = tempfile.gettempdir()
+        for idx, vid in enumerate(videos):
+            tab = ttk.Frame(notebook, padding="8")
+            nombre = os.path.basename(vid)
+            notebook.add(tab, text=nombre[:28])
+
+            ttk.Label(tab, text=f"Archivo: {vid}", font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(0, 6))
+
+            # Obtener duración y lista de pistas de audio individuales
+            duracion_seg = 0.0
+            pistas_audio = []
+            try:
+                res_info = subprocess.run(
+                    ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=index,codec_name,duration:stream_tags=language,DURATION", "-select_streams", "a", "-of", "json", vid],
+                    capture_output=True, text=True, timeout=15, creationflags=self._subprocess_flags()
+                )
+                data_info = json.loads(res_info.stdout)
+                duracion_seg = float(data_info.get("format", {}).get("duration", 0))
+                pistas_audio = data_info.get("streams", [])
+            except Exception:
+                pass
+
+            if not pistas_audio:
+                ttk.Label(tab, text="⚠️ Este archivo no contiene pistas de audio.", foreground="red").pack(expand=True)
+                continue
+
+            alto_pista = max(130, min(260, int(440 / len(pistas_audio))))
+            ancho_w = 820
+
+            for a_idx, stream in enumerate(pistas_audio):
+                idioma = stream.get("tags", {}).get("language", "desconocido").upper()
+                codec = stream.get("codec_name", "audio")
+                ttk.Label(tab, text=f"Pista Audio #{a_idx + 1} [{idioma} - {codec}]:", font=("Segoe UI", 8, "bold")).pack(anchor="w", pady=(4, 0))
+
+                img_path = os.path.join(temp_dir, f"onda_{idx}_a{a_idx}_{os.getpid()}.png")
+                cmd_wave = [
+                    "ffmpeg", "-y", "-v", "quiet",
+                    "-i", vid,
+                    "-filter_complex", f"[0:a:{a_idx}]aformat=channel_layouts=mono,showwavespic=s={ancho_w}x{alto_pista}:colors=#1f77b4:scale=sqrt",
+                    "-frames:v", "1", img_path
+                ]
+                res = subprocess.run(cmd_wave, capture_output=True, text=True, timeout=45, creationflags=self._subprocess_flags())
+                if res.returncode == 0 and os.path.exists(img_path):
+                    foto = tk.PhotoImage(file=img_path)
+                    self.ondas_imagenes.append(foto)
+
+                    canvas = tk.Canvas(tab, width=ancho_w + 20, height=alto_pista + 38, bg="#f0f0f0", highlightthickness=0)
+                    canvas.pack(pady=(0, 4))
+                                        # Si la pista de audio es más corta que el vídeo, recortar/ajustar el ancho visual al punto donde acaba el audio
+                    dur_pista = 0.0
+                    tag_d = stream.get("tags", {}).get("DURATION", "")
+                    if ":" in tag_d:
+                        try:
+                            p_t = tag_d.split(":")
+                            dur_pista = int(p_t[0])*3600 + int(p_t[1])*60 + float(p_t[2])
+                        except Exception:
+                            pass
+                    if duracion_seg > 0 and 0 < dur_pista < (duracion_seg - 5):
+                        ancho_real = max(20, int(ancho_w * (dur_pista / duracion_seg)))
+                        img_recortada = os.path.join(temp_dir, f"onda_rec_{idx}_a{a_idx}_{os.getpid()}.png")
+                        subprocess.run(
+                            ["ffmpeg", "-y", "-v", "quiet", "-i", vid, "-filter_complex", f"[0:a:{a_idx}]aformat=channel_layouts=mono,showwavespic=s={ancho_real}x{alto_pista}:colors=#d9534f:scale=sqrt", "-frames:v", "1", img_recortada],
+                            capture_output=True, timeout=45, creationflags=self._subprocess_flags()
+                        )
+                        if os.path.exists(img_recortada):
+                            foto = tk.PhotoImage(file=img_recortada)
+                            self.ondas_imagenes.append(foto)
+                    canvas.create_image(10, 4, anchor="nw", image=foto)
+                    if duracion_seg > 0 and 0 < dur_pista < (duracion_seg - 5):
+                        x_corte = 10 + max(20, int(ancho_w * (dur_pista / duracion_seg)))
+                        canvas.create_line(x_corte, 4, x_corte, alto_pista + 8, fill="red", width=2)
+                        canvas.create_text(x_corte + 4, 14, text=f"FIN AUDIO ({int(dur_pista//60)}:{int(dur_pista%60):02d})", anchor="nw", fill="red", font=("Segoe UI", 8, "bold"))
+
+                    y_eje = alto_pista + 8
+                    canvas.create_line(10, y_eje, 10 + ancho_w, y_eje, fill="#333333", width=1.5)
+
+                    if duracion_seg > 0:
+                        # Detectar marcas de tiempo exactas con errores en esta pista
+                        cmd_err = ["ffmpeg", "-v", "error", "-stats", "-stats_period", "1", "-i", vid, "-map", f"0:a:{a_idx}", "-f", "null", "-"]
+                        res_err = subprocess.run(cmd_err, capture_output=True, text=True, timeout=60, creationflags=self._subprocess_flags())
+                        ultimo_t = 0.0
+                        tiempos_fallo = []
+                        import re
+                        for linea in res_err.stderr.splitlines():
+                            m_time = re.search(r"time=(\d+):(\d+):(\d+\.\d+)", linea)
+                            if m_time:
+                                ultimo_t = int(m_time.group(1))*3600 + int(m_time.group(2))*60 + float(m_time.group(3))
+                            elif linea.strip() and not any(fp in linea for fp in FALSOS_POSITIVOS):
+                                tiempos_fallo.append(ultimo_t)
+
+                        for t_err in set(int(t) for t in tiempos_fallo):
+                            x_err = 10 + (t_err / duracion_seg) * ancho_w
+                            canvas.create_line(x_err, 4, x_err, y_eje, fill="red", width=2)
+
+                        total_min = int(duracion_seg // 60)
+                        paso_min = 1 if total_min <= 20 else (2 if total_min <= 45 else (5 if total_min <= 120 else 10))
+                        for m in range(0, total_min + 1):
+                            x = 10 + ((m * 60) / duracion_seg) * ancho_w
+                            if x > 10 + ancho_w - 25:
+                                break
+                            if m % paso_min == 0:
+                                canvas.create_line(x, y_eje, x, y_eje + 7, fill="#111111", width=1.5)
+                                canvas.create_text(x, y_eje + 16, text=f"{m}m", font=("Segoe UI", 8, "bold"), fill="#111111")
+                            else:
+                                canvas.create_line(x, y_eje, x, y_eje + 4, fill="#777777", width=1)
+                        min_f, seg_f = divmod(int(duracion_seg), 60)
+                        canvas.create_line(10 + ancho_w, y_eje, 10 + ancho_w, y_eje + 7, fill="#b22222", width=1.5)
+                        canvas.create_text(10 + ancho_w, y_eje + 16, text=f"{min_f}:{seg_f:02d}", font=("Segoe UI", 8, "bold"), fill="#b22222", anchor="e")
+                else:
+                    ttk.Label(tab, text=f"❌ Pista Audio #{a_idx + 1} [{idioma}] corrupta o ilegible.", foreground="red").pack(anchor="w")
+
     def agregar_ruta(self):
         carpeta = filedialog.askdirectory(title="Selecciona disco duro o carpeta con vídeos")
         if carpeta:
@@ -300,8 +476,8 @@ class VideoAuditorApp:
 
         messagebox.showinfo("Exportado", f"Se exportaron {len(filas)} registros con errores.")
 
-    def iniciar_escaneo(self):
-        if not self.rutas:
+    def iniciar_escaneo(self, solo_prioritarios=False):
+        if not self.rutas and not self.cola_prioritaria:
             messagebox.showwarning("Sin rutas", "Añade al menos un disco duro o carpeta antes de iniciar.")
             return
 
@@ -313,14 +489,34 @@ class VideoAuditorApp:
         self.btn_reiniciar.config(state=tk.DISABLED)
         self.btn_detener.config(state=tk.NORMAL)
 
-        threading.Thread(target=self.proceso_escaneo_background, daemon=True).start()
+        threading.Thread(target=self.proceso_escaneo_background, args=(solo_prioritarios,), daemon=True).start()
 
     def detener_escaneo(self):
         self.stop_event.set()
         self.btn_detener.config(state=tk.DISABLED)
         self.var_estado.set("Deteniendo hilos de forma segura...")
 
-    def proceso_escaneo_background(self):
+    def proceso_escaneo_background(self, solo_prioritarios=False):
+        if self.cola_prioritaria:
+            prioritarios = list(self.cola_prioritaria)
+            self.cola_prioritaria.clear()
+            self.actualizar_estado_ui(f"⚡ Analizando {len(prioritarios)} vídeo(s) arrastrados con prioridad...")
+            paso_pct = int(self.var_porcentaje.get())
+            seg_muestra = int(self.var_segundos.get())
+            hwaccel = None if self.var_hwaccel.get() == "none" else self.var_hwaccel.get()
+            for vid in prioritarios:
+                try:
+                    tam = os.path.getsize(vid)
+                except OSError:
+                    tam = -1
+                ruta, tam, estado, detalle = self.analizar_video_individual(vid, tam, paso_pct, seg_muestra, hwaccel)
+                self.guardar_resultado_db(ruta, tam, estado, detalle)
+                if estado != "OK":
+                    self.root.after(0, lambda e=estado, r=ruta, d=detalle: self.tree.insert("", 0, values=(e, r, d)))
+            self.root.after(0, lambda v=prioritarios: self.mostrar_grafica_ondas(v))
+            if solo_prioritarios and not self.rutas:
+                self.finalizar_escaneo_ui(f"Análisis prioritario y gráfica de ondas listos ({len(prioritarios)} archivo(s)).")
+                return
         self.actualizar_estado_ui("Buscando archivos de vídeo (ignorando carpetas del sistema)...")
 
         todos_los_videos = []
@@ -405,7 +601,7 @@ class VideoAuditorApp:
 
         cmd_probe = [
             "ffprobe", "-v", "error",
-            "-show_entries", "format=duration:stream=codec_type",
+            "-show_entries", "format=duration:stream=codec_type,duration:stream_tags=DURATION,language",
             "-of", "json", ruta_video
         ]
         try:
@@ -426,6 +622,28 @@ class VideoAuditorApp:
         problemas = []
         if not tiene_video:
             problemas.append("Sin pista de vídeo")
+                # Comprobar si alguna pista de audio es más corta que el vídeo (ej. audio de 36m en vídeo de 42m)
+        if duracion > 15 and tiene_audio:
+            for idx_s, s in enumerate(streams):
+                if s.get("codec_type") == "audio":
+                    dur_a = 0.0
+                    if "duration" in s:
+                        try:
+                            dur_a = float(s["duration"])
+                        except Exception:
+                            pass
+                    if dur_a <= 0:
+                        tag_dur = s.get("tags", {}).get("DURATION", "")
+                        if ":" in tag_dur:
+                            try:
+                                partes = tag_dur.split(":")
+                                dur_a = int(partes[0])*3600 + int(partes[1])*60 + float(partes[2])
+                            except Exception:
+                                pass
+                    if dur_a > 0 and (duracion - dur_a) > 10:
+                        lang = s.get("tags", {}).get("language", f"#{idx_s}").upper()
+                        problemas.append(f"Audio [{lang}] incompleto ({int(dur_a//60)}:{int(dur_a%60):02d} vs vídeo {int(duracion//60)}:{int(duracion%60):02d})")
+
         if not tiene_audio:
             problemas.append("Sin pista de audio")
         if duracion <= 0:
@@ -505,7 +723,7 @@ class VideoAuditorApp:
         self.root.destroy()
 
 if __name__ == "__main__":
-    root = tk.Tk()
+    root = TkinterDnD.Tk() if HAS_DND else tk.Tk()
     app = VideoAuditorApp(root)
     root.mainloop()
 
