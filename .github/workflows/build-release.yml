@@ -82,7 +82,7 @@ jobs:
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
-          Invoke-WebRequest -Uri "https://gyan.dev" -OutFile "ffmpeg-temp.zip"
+          Invoke-WebRequest -Uri "https://github.com" -OutFile "ffmpeg-temp.zip"
           Expand-Archive -Path "ffmpeg-temp.zip" -DestinationPath "ffmpeg-extracted" -Force
           New-Item -ItemType Directory -Force -Path "ffmpeg-pack" | Out-Null
           Get-ChildItem -Path "ffmpeg-extracted" -Recurse -Include "ffmpeg.exe","ffprobe.exe" | Copy-Item -Destination "ffmpeg-pack"

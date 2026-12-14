@@ -70,7 +70,7 @@ class VideoAuditorApp:
         return ruta_cens
 
     def detectar_saltos_tiempo(self, ruta_video, umbral_seg=20.0):
-        """Revisa timestamps de keyframes para detectar cortes/saltos bruscos en el vídeo."""
+        """Revisa timestamps de keyframes ordenados para detectar cortes/huecos reales sin falsos positivos de B-frames."""
         saltos = []
         cmd = [
             "ffprobe", "-v", "error",
@@ -84,20 +84,20 @@ class VideoAuditorApp:
             res = subprocess.run(cmd, capture_output=True, text=True, timeout=30, creationflags=self._subprocess_flags())
             if res.returncode != 0:
                 return saltos
-            prev_t = None
+            tiempos = []
             for linea in res.stdout.splitlines():
                 val = linea.strip().rstrip(",")
                 if not val or val == "N/A":
                     continue
                 try:
-                    t = float(val)
+                    tiempos.append(float(val))
                 except ValueError:
                     continue
-                if prev_t is not None:
-                    diff = t - prev_t
-                    if diff > umbral_seg or diff <= 0:
-                        saltos.append((prev_t, t, diff))
-                prev_t = t
+            tiempos.sort()
+            for i in range(1, len(tiempos)):
+                diff = tiempos[i] - tiempos[i - 1]
+                if diff > umbral_seg:
+                    saltos.append((tiempos[i - 1], tiempos[i], diff))
         except Exception:
             pass
         return saltos
@@ -215,6 +215,9 @@ class VideoAuditorApp:
         self.btn_reiniciar = ttk.Button(frame_ctrl, text="🗑 Borrar Progreso Guardado", command=self.borrar_progreso)
         self.btn_reiniciar.pack(side=tk.LEFT, padx=5)
 
+        self.btn_reanalizar = ttk.Button(frame_ctrl, text="🔄 Reanalizar Seleccionado", command=self.reanalizar_seleccionado)
+        self.btn_reanalizar.pack(side=tk.LEFT, padx=5)
+
         self.btn_exportar = ttk.Button(frame_ctrl, text="💾 Exportar Errores a CSV", command=self.exportar_csv)
         self.btn_exportar.pack(side=tk.RIGHT)
 
@@ -245,6 +248,8 @@ class VideoAuditorApp:
         self.menu_tabla.add_command(label="▶ Reproducir vídeo", command=lambda: self.abrir_video_seleccionado(None))
         self.menu_tabla.add_separator()
         self.menu_tabla.add_command(label="📊 Ver gráfica de ondas", command=self.ver_ondas_seleccionado)
+        self.menu_tabla.add_separator()
+        self.menu_tabla.add_command(label="🔄 Reanalizar seleccionado", command=self.reanalizar_seleccionado)
         self.menu_tabla.add_command(label="🔧 Reparar índice (Remux MKV)", command=self.reparar_seleccionado)
 
         scroll_y = ttk.Scrollbar(frame_tabla, orient=tk.VERTICAL, command=self.tree.yview)
@@ -303,6 +308,51 @@ class VideoAuditorApp:
                 self.root.after(0, lambda: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=_worker, daemon=True).start()
+
+    def reanalizar_seleccionado(self):
+        seleccion = self.tree.selection()
+        if not seleccion:
+            messagebox.showinfo("Sin selección", "Selecciona uno o varios archivos de la tabla para reanalizarlos.")
+            return
+
+        items_a_revisar = []
+        for iid in seleccion:
+            ruta = os.path.normpath(self.rutas_reales_tree.get(iid, self.tree.item(iid, "values")[1]))
+            items_a_revisar.append((iid, ruta))
+
+        self.var_estado.set(f"🔄 Reanalizando {len(items_a_revisar)} archivo(s) seleccionado(s)...")
+        threading.Thread(target=self._hilo_reanalizar, args=(items_a_revisar,), daemon=True).start()
+
+    def _hilo_reanalizar(self, items_a_revisar):
+        paso_pct = int(self.var_porcentaje.get())
+        seg_muestra = int(self.var_segundos.get())
+        hwaccel = None if self.var_hwaccel.get() == "none" else self.var_hwaccel.get()
+
+        reparados = 0
+        for iid, ruta in items_a_revisar:
+            if not os.path.exists(ruta):
+                with self.db_lock, sqlite3.connect(DB_FILE) as conn:
+                    conn.execute("DELETE FROM archivos_analizados WHERE ruta = ?", (ruta,))
+                    conn.commit()
+                self.root.after(0, lambda i=iid: self.tree.delete(i))
+                reparados += 1
+                continue
+
+            try:
+                tam = os.path.getsize(ruta)
+            except OSError:
+                tam = -1
+
+            _, tam, estado, detalle = self.analizar_video_individual(ruta, tam, paso_pct, seg_muestra, hwaccel)
+            self.guardar_resultado_db(ruta, tam, estado, detalle)
+
+            if estado == "OK":
+                reparados += 1
+                self.root.after(0, lambda i=iid: self.tree.delete(i))
+            else:
+                self.root.after(0, lambda i=iid, e=estado, r=self.censurar_ruta(ruta), d=detalle: self.tree.item(i, values=(e, r, d)))
+
+        self.actualizar_estado_ui(f"🔄 Reanálisis completado: {reparados}/{len(items_a_revisar)} reparados o eliminados de la lista.")
 
     def ver_ondas_seleccionado(self):
         item = self.tree.selection()
@@ -522,13 +572,22 @@ class VideoAuditorApp:
                                 tiempos_fallo.append(ultimo_t)
 
                         if a_idx == 0:
-                            saltos_vid = self.detectar_saltos_tiempo(vid, umbral_seg=12.0)
+                            saltos_vid = self.detectar_saltos_tiempo(vid, umbral_seg=20.0)
+                            saltos_filtrados = []
+                            ultimo_x = -999
                             for t_ini, t_fin, diff in saltos_vid:
                                 x_s = 10 + (t_ini / duracion_seg) * ancho_w
+                                if abs(x_s - ultimo_x) >= 18:
+                                    saltos_filtrados.append((t_ini, t_fin, x_s))
+                                    ultimo_x = x_s
+                            for idx_s, (t_ini, t_fin, x_s) in enumerate(saltos_filtrados[:6]):
                                 canvas.create_line(x_s, 4, x_s, y_eje, fill="#ff8c00", width=2, dash=(4, 2))
                                 m1, s1 = divmod(int(t_ini), 60)
                                 m2, s2 = divmod(int(t_fin), 60)
-                                canvas.create_text(x_s + 4, 28, text=f"SALTO {m1}:{s1:02d}->{m2}:{s2:02d}", anchor="nw", fill="#d96b00", font=("Segoe UI", 8, "bold"))
+                                y_txt = 28 + (idx_s % 3) * 14
+                                canvas.create_text(x_s + 4, y_txt, text=f"SALTO {m1}:{s1:02d}->{m2}:{s2:02d}", anchor="nw", fill="#d96b00", font=("Segoe UI", 8, "bold"))
+                            if len(saltos_filtrados) > 6:
+                                canvas.create_text(16, 4, text=f"⚠️ +{len(saltos_filtrados)-6} saltos de índice adicionales", anchor="nw", fill="#d96b00", font=("Segoe UI", 8, "bold"))
 
                         for t_err in set(int(t) for t in tiempos_fallo):
                             x_err = 10 + (t_err / duracion_seg) * ancho_w
@@ -816,11 +875,13 @@ class VideoAuditorApp:
                     break
 
         if paso_pct > 0 and tiene_video and not self.stop_event.is_set():
-            saltos = self.detectar_saltos_tiempo(ruta_video, umbral_seg=12.0)
-            for t_ini, t_fin, diff in saltos:
+            saltos = self.detectar_saltos_tiempo(ruta_video, umbral_seg=20.0)
+            for t_ini, t_fin, diff in saltos[:3]:
                 m1, s1 = divmod(int(t_ini), 60)
                 m2, s2 = divmod(int(t_fin), 60)
                 problemas.append(f"Salto temporal ({m1}:{s1:02d} -> {m2}:{s2:02d}, -{int(diff)}s)")
+            if len(saltos) > 3:
+                problemas.append(f"(+{len(saltos)-3} saltos más)")
 
         if problemas:
             return ruta_video, tamano, "CON_ERRORES", " | ".join(problemas)
