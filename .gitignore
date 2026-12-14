@@ -1,0 +1,45 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Entornos virtuales
+venv/
+env/
+ENV/
+.venv/
+
+# Archivos JSON (ignorados por defecto)
+*.json
+*.conf
+
+# Archivos multimedia de prueba (evita subir vídeos pesados por error)
+*.mp4
+*.mkv
+*.avi
+*.mov
+*.wmv
+*.flv
+*.webm
+*.m4v
+*.ts
+
+# Editores e IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Sistema operativo
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Empaquetado y distribución
+build/
+dist/
+*.egg-info/
+*.spec
+
+# Ejecutables
+*.exe

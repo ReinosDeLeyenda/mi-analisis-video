@@ -1,0 +1,19 @@
+# Detectar automáticamente archivos de texto y normalizar saltos de línea a LF
+* text=auto eol=lf
+
+# Forzar LF en scripts de Python y documentación
+*.py text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
+
+# Scripts específicos de Windows mantienen CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Marcar binarios explícitamente para evitar corrupción
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
