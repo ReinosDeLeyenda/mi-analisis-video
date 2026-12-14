@@ -21,7 +21,16 @@ FALSOS_POSITIVOS = (
     "co located POCs unavailable",
     "low_delay flag set incorrectly",
     "deprecated pixel format used",
-    "ac-tex damaged"
+    "ac-tex damaged",
+    "Error submitting packet to decoder",
+    "Invalid data found when processing input",
+    "skipping samples due to side data",
+    "Could not find ref with POC",
+    "mmco: unref short failure",
+    "Input buffer exhausted before END element found",
+    "is out-of-range",
+    "Error constructing the frame RPS",
+    "number of reference frames"
 )
 
 class VideoAuditorApp:
@@ -458,7 +467,7 @@ class VideoAuditorApp:
                     ]
                     if res_ff.returncode != 0 or lineas_reales:
                         err_linea = lineas_reales[0] if lineas_reales else "Fallo crítico de decodificación"
-                        problemas.append(f"[{pct}% min {int(seg_inicio//60)}] {err_linea[:150]}")
+                        problemas.append(f"[{pct}% min {int(seg_inicio//60)}] {err_linea[:300]}")
                         break
                 except subprocess.TimeoutExpired:
                     problemas.append(f"[{pct}%] Timeout/Congelación en min {int(seg_inicio//60)}")
