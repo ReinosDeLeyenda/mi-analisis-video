@@ -1,200 +1,502 @@
-import os
+﻿import os
 import json
+import sqlite3
 import subprocess
+import threading
 import concurrent.futures
 import csv
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox
 from pathlib import Path
 
-# ================= CONFIGURACIÓN =================
-RUTAS_A_ESCANEAR = [
-    r"D:\Videos",
-    r"E:\Peliculas"
-]
-
-# Extensiones de vídeo a analizar
+CONFIG_FILE = "config_auditor.json"
+DB_FILE = "progreso_auditor.db"
 EXTENSIONES = {".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm", ".m4v", ".ts"}
 
-# Porcentaje de muestreo:
-# 10 = analiza puntos cada 10% (0%, 10%, 20%... 100%) -> 11 puntos de control
-# 0  = solo analiza metadatos (instantáneo, no detecta cortes a mitad de vídeo)
-# 100 = analiza el archivo completo de principio a fin (muy lento, máxima precisión)
-PASO_PORCENTAJE = 10
+FALSOS_POSITIVOS = (
+    "no keyframe",
+    "Header missing",
+    "non monotonically",
+    "Last message repeated",
+    "co located POCs unavailable",
+    "low_delay flag set incorrectly",
+    "deprecated pixel format used",
+    "ac-tex damaged"
+)
 
-# Segundos que se decodifican en cada punto de control (ej. 2 segundos por cada salto)
-SEGUNDOS_POR_MUESTRA = 2
+class VideoAuditorApp:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("Auditor de Vídeos Corruptos (GPU + Multihilo)")
+        self.root.geometry("980x680")
+        self.root.minsize(800, 580)
 
-# Aceleración por hardware:
-# "auto" (recomendado), "cuda" (NVIDIA), "d3d11va" (Windows AMD/Intel/NVIDIA), 
-# "vaapi" (Linux), "videotoolbox" (Mac), o None (solo CPU)
-HWACCEL = "auto"
+        self.rutas = []
+        self.escaneando = False
+        self.stop_event = threading.Event()
+        self.db_lock = threading.Lock()
 
-# Hilos simultáneos (si usas GPU, 3 o 4 es ideal para no saturar el chip decodificador)
-MAX_HILOS = 4
+        self.init_db()
+        self.config = self.cargar_config()
 
-# Archivo de salida con los resultados
-ARCHIVO_REPORTE = "reporte_videos_corruptos.csv"
-# =================================================
+        self.crear_widgets()
+        self.restaurar_estado_ui()
 
+        self.root.protocol("WM_DELETE_WINDOW", self.al_cerrar)
 
-def obtener_info_streams(ruta_video):
-    """Usa ffprobe para verificar pistas de audio/vídeo y obtener la duración."""
-    cmd = [
-        "ffprobe",
-        "-v", "error",
-        "-show_entries", "format=duration:stream=codec_type",
-        "-of", "json",
-        str(ruta_video)
-    ]
-    try:
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-        if res.returncode != 0:
-            return None, f"Error ffprobe: {res.stderr.strip()}"
-        
-        datos = json.loads(res.stdout)
-        streams = datos.get("streams", [])
-        tiene_video = any(s.get("codec_type") == "video" for s in streams)
-        tiene_audio = any(s.get("codec_type") == "audio" for s in streams)
-        duracion = float(datos.get("format", {}).get("duration", 0))
-        
-        return {
-            "tiene_video": tiene_video,
-            "tiene_audio": tiene_audio,
-            "duracion": duracion
-        }, None
-    except subprocess.TimeoutExpired:
-        return None, "Timeout al leer cabecera (archivo muy dañado)"
-    except Exception as e:
-        return None, f"Excepción leyendo metadatos: {str(e)}"
+    def init_db(self):
+        with sqlite3.connect(DB_FILE) as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS archivos_analizados (
+                    ruta TEXT PRIMARY KEY,
+                    tamano INTEGER,
+                    estado TEXT,
+                    detalle TEXT,
+                    fecha DATETIME DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            conn.commit()
 
+    def cargar_config(self):
+        default = {
+            "rutas": [],
+            "paso_porcentaje": 10,
+            "segundos_muestra": 2,
+            "hwaccel": "auto",
+            "hilos": 4
+        }
+        if os.path.exists(CONFIG_FILE):
+            try:
+                with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+                    default.update(json.load(f))
+            except Exception:
+                pass
+        return default
 
-def verificar_segmento(ruta_video, inicio_seg, duracion_seg):
-    """Decodifica un fragmento de vídeo con GPU buscando errores críticos."""
-    cmd = ["ffmpeg", "-v", "error", "-xerror"]
-    
-    if HWACCEL:
-        cmd.extend(["-hwaccel", HWACCEL])
-        
-    cmd.extend([
-        "-ss", str(inicio_seg),
-        "-i", str(ruta_video),
-        "-t", str(duracion_seg),
-        "-f", "null", "-"
-    ])
-    
-    try:
-        # Timeout generoso por si el disco duro es lento o el archivo se atasca
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-        if res.returncode != 0 or res.stderr.strip():
-            error_msg = res.stderr.strip().splitlines()
-            primer_error = error_msg[0] if error_msg else "Error de decodificación desconocido"
-            return False, f"Fallo en segundo {int(inicio_seg)}: {primer_error}"
-        return True, None
-    except subprocess.TimeoutExpired:
-        return False, f"Bloqueo (Timeout) al reproducir en el segundo {int(inicio_seg)}"
-    except Exception as e:
-        return False, f"Excepción en segundo {int(inicio_seg)}: {str(e)}"
+    def guardar_config(self):
+        self.config["rutas"] = self.rutas
+        self.config["paso_porcentaje"] = int(self.var_porcentaje.get())
+        self.config["segundos_muestra"] = int(self.var_segundos.get())
+        self.config["hwaccel"] = self.var_hwaccel.get()
+        self.config["hilos"] = int(self.var_hilos.get())
+        with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+            json.dump(self.config, f, indent=4, ensure_ascii=False)
 
+    def obtener_analizados_db(self):
+        with self.db_lock, sqlite3.connect(DB_FILE) as conn:
+            cursor = conn.execute("SELECT ruta, tamano, estado, detalle FROM archivos_analizados")
+            return {row[0]: (row[1], row[2], row[3]) for row in cursor.fetchall()}
 
-def analizar_archivo(ruta_video):
-    """Función principal que evalúa un archivo de vídeo completo."""
-    problemas = []
-    info, err_meta = obtener_info_streams(ruta_video)
-    
-    if err_meta:
-        return str(ruta_video), "CORRUPTO_CABECERA", err_meta
+    def guardar_resultado_db(self, ruta, tamano, estado, detalle):
+        with self.db_lock, sqlite3.connect(DB_FILE) as conn:
+            conn.execute("""
+                INSERT OR REPLACE INTO archivos_analizados (ruta, tamano, estado, detalle)
+                VALUES (?, ?, ?, ?)
+            """, (ruta, tamano, estado, detalle))
+            conn.commit()
 
-    if not info["tiene_video"]:
-        problemas.append("Sin pista de vídeo")
-    if not info["tiene_audio"]:
-        problemas.append("Sin pista de audio")
+    def crear_widgets(self):
+        style = ttk.Style()
+        style.theme_use("clam")
 
-    duracion = info["duracion"]
-    if duracion <= 0:
-        problemas.append("Duración inválida (0s)")
-        return str(ruta_video), "ERROR_DURACION", " | ".join(problemas)
+        main_frame = ttk.Frame(self.root, padding="10")
+        main_frame.pack(fill=tk.BOTH, expand=True)
 
-    # Si PASO_PORCENTAJE es 0, solo revisamos pistas y cabeceras
-    if PASO_PORCENTAJE > 0 and info["tiene_video"]:
-        if PASO_PORCENTAJE >= 100:
-            # Escaneo completo de principio a fin
-            ok, err_seg = verificar_segmento(ruta_video, 0, duracion)
-            if not ok:
-                problemas.append(err_seg)
+        frame_rutas = ttk.LabelFrame(main_frame, text="1. Discos duros o carpetas a analizar", padding="8")
+        frame_rutas.pack(fill=tk.X, pady=(0, 8))
+
+        self.listbox_rutas = tk.Listbox(frame_rutas, height=4, selectmode=tk.EXTENDED)
+        self.listbox_rutas.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 8))
+
+        btn_rutas_frame = ttk.Frame(frame_rutas)
+        btn_rutas_frame.pack(side=tk.RIGHT, fill=tk.Y)
+
+        ttk.Button(btn_rutas_frame, text="+ Añadir Carpeta/Disco", command=self.agregar_ruta).pack(fill=tk.X, pady=2)
+        ttk.Button(btn_rutas_frame, text="+ Añadir Todos los Discos", command=self.agregar_todos_los_discos).pack(fill=tk.X, pady=2)
+        ttk.Button(btn_rutas_frame, text="- Quitar Seleccionada", command=self.quitar_ruta).pack(fill=tk.X, pady=2)
+
+        frame_params = ttk.LabelFrame(main_frame, text="2. Configuración de análisis y aceleración", padding="8")
+        frame_params.pack(fill=tk.X, pady=(0, 8))
+
+        ttk.Label(frame_params, text="Muestreo (%):").grid(row=0, column=0, padx=5, sticky="w")
+        self.var_porcentaje = tk.StringVar()
+        combo_pct = ttk.Combobox(frame_params, textvariable=self.var_porcentaje, width=8, state="readonly",
+                                 values=["0", "5", "10", "20", "25", "50", "100"])
+        combo_pct.grid(row=0, column=1, padx=5)
+        ttk.Label(frame_params, text="(0=Solo cabecera/audio, 10=Cada 10%, 100=Completo)").grid(row=0, column=2, padx=5, sticky="w")
+
+        ttk.Label(frame_params, text="Segundos/muestra:").grid(row=0, column=3, padx=(15, 5), sticky="w")
+        self.var_segundos = tk.StringVar()
+        ttk.Spinbox(frame_params, from_=1, to=30, textvariable=self.var_segundos, width=5).grid(row=0, column=4, padx=5)
+
+        ttk.Label(frame_params, text="Aceleración GPU:").grid(row=1, column=0, padx=5, pady=(8, 0), sticky="w")
+        self.var_hwaccel = tk.StringVar()
+        combo_hw = ttk.Combobox(frame_params, textvariable=self.var_hwaccel, width=12, state="readonly",
+                                values=["auto", "cuda", "d3d11va", "vaapi", "videotoolbox", "none"])
+        combo_hw.grid(row=1, column=1, padx=5, pady=(8, 0))
+
+        ttk.Label(frame_params, text="Hilos simultáneos:").grid(row=1, column=3, padx=(15, 5), pady=(8, 0), sticky="w")
+        self.var_hilos = tk.StringVar()
+        ttk.Spinbox(frame_params, from_=1, to=16, textvariable=self.var_hilos, width=5).grid(row=1, column=4, padx=5, pady=(8, 0))
+
+        frame_ctrl = ttk.Frame(main_frame)
+        frame_ctrl.pack(fill=tk.X, pady=(0, 8))
+
+        self.btn_iniciar = ttk.Button(frame_ctrl, text="▶ Iniciar / Reanudar Análisis", command=self.iniciar_escaneo)
+        self.btn_iniciar.pack(side=tk.LEFT, padx=(0, 5))
+
+        self.btn_detener = ttk.Button(frame_ctrl, text="⏸ Pausar / Detener", command=self.detener_escaneo, state=tk.DISABLED)
+        self.btn_detener.pack(side=tk.LEFT, padx=5)
+
+        self.btn_reiniciar = ttk.Button(frame_ctrl, text="🗑 Borrar Progreso Guardado", command=self.borrar_progreso)
+        self.btn_reiniciar.pack(side=tk.LEFT, padx=5)
+
+        self.btn_exportar = ttk.Button(frame_ctrl, text="💾 Exportar Errores a CSV", command=self.exportar_csv)
+        self.btn_exportar.pack(side=tk.RIGHT)
+
+        self.var_estado = tk.StringVar(value="Listo para escanear.")
+        ttk.Label(main_frame, textvariable=self.var_estado, font=("Segoe UI", 9, "bold")).pack(anchor="w")
+
+        self.progress = ttk.Progressbar(main_frame, mode="determinate")
+        self.progress.pack(fill=tk.X, pady=(4, 8))
+
+        frame_tabla = ttk.LabelFrame(main_frame, text="Archivos con problemas reales (Doble clic para abrir vídeo)", padding="5")
+        frame_tabla.pack(fill=tk.BOTH, expand=True)
+
+        columnas = ("estado", "ruta", "detalle")
+        self.tree = ttk.Treeview(frame_tabla, columns=columnas, show="headings")
+        self.tree.heading("estado", text="Estado")
+        self.tree.heading("ruta", text="Ruta del Archivo")
+        self.tree.heading("detalle", text="Detalle del Fallo")
+
+        self.tree.column("estado", width=130, anchor="center")
+        self.tree.column("ruta", width=430, anchor="w")
+        self.tree.column("detalle", width=360, anchor="w")
+
+        self.tree.bind("<Double-1>", self.abrir_video_seleccionado)
+
+        scroll_y = ttk.Scrollbar(frame_tabla, orient=tk.VERTICAL, command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scroll_y.set)
+
+        self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scroll_y.pack(side=tk.RIGHT, fill=tk.Y)
+
+    def abrir_video_seleccionado(self, event):
+        item = self.tree.selection()
+        if not item:
+            return
+        ruta = self.tree.item(item[0], "values")[1]
+        if os.path.exists(ruta):
+            os.startfile(ruta)
+
+    def restaurar_estado_ui(self):
+        self.rutas = self.config.get("rutas", [])
+        for r in self.rutas:
+            self.listbox_rutas.insert(tk.END, r)
+
+        self.var_porcentaje.set(str(self.config.get("paso_porcentaje", 10)))
+        self.var_segundos.set(str(self.config.get("segundos_muestra", 2)))
+        self.var_hwaccel.set(self.config.get("hwaccel", "auto"))
+        self.var_hilos.set(str(self.config.get("hilos", 4)))
+
+        analizados = self.obtener_analizados_db()
+        errores_previos = 0
+        for ruta, (_, estado, detalle) in analizados.items():
+            if estado != "OK":
+                self.tree.insert("", tk.END, values=(estado, ruta, detalle))
+                errores_previos += 1
+
+        if analizados:
+            self.var_estado.set(f"Sesión restaurada: {len(analizados)} archivos verificados ({errores_previos} con errores).")
+    def agregar_todos_los_discos(self):
+        detectados = []
+        # 1. Unidades con letra (locales, USB y unidades de red mapeadas)
+        if os.name == "nt":
+            import string
+            for letra in string.ascii_uppercase:
+                unidad = f"{letra}:\\"
+                if letra != "C" and os.path.exists(unidad):
+                    detectados.append(unidad)
+            # 2. Rutas UNC conectadas (\\servidor\recurso)
+            try:
+                res = subprocess.run(["net", "use"], capture_output=True, text=True, timeout=5, creationflags=self._subprocess_flags())
+                for linea in res.stdout.splitlines():
+                    for parte in linea.split():
+                        if parte.startswith("\\\\") and os.path.exists(parte):
+                            detectados.append(os.path.normpath(parte))
+            except Exception:
+                pass
         else:
-            # Muestreo por porcentajes (ej. 0%, 10%, 20%... hasta el final)
-            puntos = list(range(0, 100, PASO_PORCENTAJE))
-            # Añadimos un punto justo antes del final (ej. 98%) para asegurar que llega al cierre
-            if 98 not in puntos:
-                puntos.append(98)
+            detectados.append("/")
 
-            for pct in puntos:
-                segundo_objetivo = (duracion * pct) / 100.0
-                # Evitar pasarse de la duración total
-                if segundo_objetivo + SEGUNDOS_POR_MUESTRA > duracion:
-                    segundo_objetivo = max(0, duracion - SEGUNDOS_POR_MUESTRA)
-                
-                ok, err_seg = verificar_segmento(ruta_video, segundo_objetivo, SEGUNDOS_POR_MUESTRA)
-                if not ok:
-                    problemas.append(f"[{pct}%] {err_seg}")
-                    # Si ya falló en un minuto, cortamos el análisis de este archivo para ahorrar tiempo
+        anadidos = 0
+        for ruta in detectados:
+            if ruta not in self.rutas:
+                self.rutas.append(ruta)
+                self.listbox_rutas.insert(tk.END, ruta)
+                anadidos += 1
+
+        if anadidos > 0:
+            self.guardar_config()
+            self.var_estado.set(f"Se añadieron {anadidos} unidades/discos nuevos.")
+        else:
+            messagebox.showinfo("Sin cambios", "Todos los discos y rutas de red detectados ya estaban en la lista.")
+
+    def agregar_ruta(self):
+        carpeta = filedialog.askdirectory(title="Selecciona disco duro o carpeta con vídeos")
+        if carpeta:
+            carpeta = os.path.normpath(carpeta)
+            if carpeta not in self.rutas:
+                self.rutas.append(carpeta)
+                self.listbox_rutas.insert(tk.END, carpeta)
+                self.guardar_config()
+
+    def quitar_ruta(self):
+        seleccion = list(self.listbox_rutas.curselection())
+        for idx in reversed(seleccion):
+            ruta = self.listbox_rutas.get(idx)
+            self.rutas.remove(ruta)
+            self.listbox_rutas.delete(idx)
+        self.guardar_config()
+
+    def borrar_progreso(self):
+        if self.escaneando:
+            return
+        if messagebox.askyesno("Confirmar", "¿Borrar historial guardado y empezar desde cero?"):
+            with self.db_lock, sqlite3.connect(DB_FILE) as conn:
+                conn.execute("DELETE FROM archivos_analizados")
+                conn.commit()
+            for item in self.tree.get_children():
+                self.tree.delete(item)
+            self.progress["value"] = 0
+            self.var_estado.set("Historial borrado. Listo para empezar desde cero.")
+
+    def exportar_csv(self):
+        archivo = filedialog.asksaveasfilename(
+            defaultextension=".csv",
+            filetypes=[("Archivo CSV", "*.csv")],
+            initialfile="reporte_videos_corruptos.csv"
+        )
+        if not archivo:
+            return
+
+        with sqlite3.connect(DB_FILE) as conn:
+            cursor = conn.execute("SELECT estado, ruta, detalle, fecha FROM archivos_analizados WHERE estado != 'OK'")
+            filas = cursor.fetchall()
+
+        with open(archivo, "w", newline="", encoding="utf-8-sig") as f:
+            writer = csv.writer(f, delimiter=";")
+            writer.writerow(["Estado", "Ruta del Archivo", "Detalle del Error", "Fecha Análisis"])
+            writer.writerows(filas)
+
+        messagebox.showinfo("Exportado", f"Se exportaron {len(filas)} registros con errores.")
+
+    def iniciar_escaneo(self):
+        if not self.rutas:
+            messagebox.showwarning("Sin rutas", "Añade al menos un disco duro o carpeta antes de iniciar.")
+            return
+
+        self.guardar_config()
+        self.escaneando = True
+        self.stop_event.clear()
+
+        self.btn_iniciar.config(state=tk.DISABLED)
+        self.btn_reiniciar.config(state=tk.DISABLED)
+        self.btn_detener.config(state=tk.NORMAL)
+
+        threading.Thread(target=self.proceso_escaneo_background, daemon=True).start()
+
+    def detener_escaneo(self):
+        self.stop_event.set()
+        self.btn_detener.config(state=tk.DISABLED)
+        self.var_estado.set("Deteniendo hilos de forma segura...")
+
+    def proceso_escaneo_background(self):
+        self.actualizar_estado_ui("Buscando archivos de vídeo (ignorando carpetas del sistema)...")
+
+        todos_los_videos = []
+        for ruta_base in self.rutas:
+            if self.stop_event.is_set():
+                break
+            if not os.path.exists(ruta_base):
+                continue
+            for root_dir, dirs, files in os.walk(ruta_base):
+                dirs[:] = [d for d in dirs if not d.startswith("$") and d not in ("System Volume Information", "Windows", "Program Files", "Program Files (x86)", "ProgramData", "AppData")]
+                if self.stop_event.is_set():
+                    break
+                for file in files:
+                    if Path(file).suffix.lower() in EXTENSIONES:
+                        full_path = os.path.normpath(os.path.join(root_dir, file))
+                        todos_los_videos.append(full_path)
+
+        if self.stop_event.is_set():
+            self.finalizar_escaneo_ui("Escaneo cancelado durante la búsqueda.")
+            return
+
+        analizados_previos = self.obtener_analizados_db()
+        pendientes = []
+        saltados = 0
+
+        for v in todos_los_videos:
+            try:
+                tamano_actual = os.path.getsize(v)
+                if v in analizados_previos and analizados_previos[v][0] == tamano_actual:
+                    saltados += 1
+                else:
+                    pendientes.append((v, tamano_actual))
+            except OSError:
+                pendientes.append((v, -1))
+
+        total_pendientes = len(pendientes)
+        if total_pendientes == 0:
+            self.finalizar_escaneo_ui(f"¡Todo al día! Los {saltados} vídeos encontrados ya estaban analizados.")
+            return
+
+        self.root.after(0, lambda: self.progress.configure(maximum=total_pendientes, value=0))
+
+        paso_pct = int(self.var_porcentaje.get())
+        seg_muestra = int(self.var_segundos.get())
+        hwaccel = self.var_hwaccel.get()
+        if hwaccel == "none":
+            hwaccel = None
+        max_hilos = int(self.var_hilos.get())
+
+        procesados = 0
+        errores_nuevos = 0
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max_hilos) as executor:
+            futuros = {
+                executor.submit(self.analizar_video_individual, ruta, tam, paso_pct, seg_muestra, hwaccel): ruta
+                for ruta, tam in pendientes
+            }
+
+            for futuro in concurrent.futures.as_completed(futuros):
+                if self.stop_event.is_set():
+                    executor.shutdown(wait=False, cancel_futures=True)
                     break
 
-    if problemas:
-        return str(ruta_video), "CON_ERRORES", " | ".join(problemas)
-    return str(ruta_video), "OK", "Sin problemas detectados"
+                ruta, tam, estado, detalle = futuro.result()
+                self.guardar_resultado_db(ruta, tam, estado, detalle)
 
+                procesados += 1
+                if estado != "OK":
+                    errores_nuevos += 1
+                    self.root.after(0, lambda e=estado, r=ruta, d=detalle: self.tree.insert("", 0, values=(e, r, d)))
 
-def buscar_videos(rutas):
-    """Recorre recursivamente los discos/carpetas buscando archivos de vídeo."""
-    archivos = []
-    for ruta_base in rutas:
-        path_obj = Path(ruta_base)
-        if not path_obj.exists():
-            print(f"[AVISO] La ruta no existe y será ignorada: {ruta_base}")
-            continue
-        for root, _, files in os.walk(path_obj):
-            for file in files:
-                if Path(file).suffix.lower() in EXTENSIONES:
-                    archivos.append(Path(root) / file)
-    return archivos
+                msg = f"Analizando: {procesados}/{total_pendientes} (Saltados: {saltados}) | Fallos reales: {errores_nuevos}"
+                self.root.after(0, lambda p=procesados, m=msg: self.actualizar_barra(p, m))
 
+        if self.stop_event.is_set():
+            self.finalizar_escaneo_ui(f"Pausado en {procesados}/{total_pendientes}. Progreso guardado.")
+        else:
+            self.finalizar_escaneo_ui(f"Completado. {procesados} vídeos nuevos revisados ({errores_nuevos} errores reales).")
+    def analizar_video_individual(self, ruta_video, tamano, paso_pct, seg_muestra, hwaccel):
+        if self.stop_event.is_set():
+            return ruta_video, tamano, "CANCELADO", ""
 
-def main():
-    print("Buscando archivos de vídeo en las rutas configuradas...")
-    videos = buscar_videos(RUTAS_A_ESCANEAR)
-    total = len(videos)
-    print(f"Se encontraron {total} vídeos. Iniciando análisis con {MAX_HILOS} hilos (GPU: {HWACCEL})...\n")
+        cmd_probe = [
+            "ffprobe", "-v", "error",
+            "-show_entries", "format=duration:stream=codec_type",
+            "-of", "json", ruta_video
+        ]
+        try:
+            res = subprocess.run(cmd_probe, capture_output=True, text=True, timeout=30, creationflags=self._subprocess_flags())
+            if res.returncode != 0:
+                return ruta_video, tamano, "CORRUPTO_CABECERA", res.stderr.strip()[:200]
 
-    if total == 0:
-        return
+            datos = json.loads(res.stdout)
+            streams = datos.get("streams", [])
+            tiene_video = any(s.get("codec_type") == "video" for s in streams)
+            tiene_audio = any(s.get("codec_type") == "audio" for s in streams)
+            duracion = float(datos.get("format", {}).get("duration", 0))
+        except subprocess.TimeoutExpired:
+            return ruta_video, tamano, "TIMEOUT_CABECERA", "Bloqueo al leer metadatos"
+        except Exception as e:
+            return ruta_video, tamano, "ERROR_LECTURA", str(e)[:200]
 
-    resultados_erroneos = []
-    procesados = 0
+        problemas = []
+        if not tiene_video:
+            problemas.append("Sin pista de vídeo")
+        if not tiene_audio:
+            problemas.append("Sin pista de audio")
+        if duracion <= 0:
+            problemas.append("Duración inválida (0s)")
+            return ruta_video, tamano, "ERROR_DURACION", " | ".join(problemas)
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_HILOS) as executor:
-        futuros = {executor.submit(analizar_archivo, v): v for v in videos}
-        
-        for futuro in concurrent.futures.as_completed(futuros):
-            procesados += 1
-            ruta, estado, detalle = futuro.result()
-            
-            if estado != "OK":
-                print(f"[{procesados}/{total}] ❌ {estado}: {ruta} -> {detalle}")
-                resultados_erroneos.append([ruta, estado, detalle])
-            else:
-                # Imprime progreso limpio cada 10 archivos para no saturar la consola
-                if procesados % 10 == 0 or procesados == total:
-                    print(f"[{procesados}/{total}] Analizando... ({len(resultados_erroneos)} fallos detectados)")
+        if paso_pct > 0 and tiene_video:
+            puntos = [0] if paso_pct >= 100 else list(range(0, 100, paso_pct))
+            if paso_pct < 100 and 98 not in puntos:
+                puntos.append(98)
 
-    # Guardar reporte en CSV
-    with open(ARCHIVO_REPORTE, mode="w", newline="", encoding="utf-8-sig") as f:
-        writer = csv.writer(f, delimiter=";")
-        writer.writerow(["Ruta del Archivo", "Estado", "Detalle del Error"])
-        writer.writerows(resultados_erroneos)
+            duracion_a_leer = duracion if paso_pct >= 100 else seg_muestra
 
-    print(f"\nAnálisis finalizado. Se encontraron {len(resultados_erroneos)} archivos con problemas.")
-    print(f"Reporte guardado en: {os.path.abspath(ARCHIVO_REPORTE)}")
+            for pct in puntos:
+                if self.stop_event.is_set():
+                    break
+                seg_inicio = (duracion * pct) / 100.0
+                if seg_inicio + duracion_a_leer > duracion:
+                    seg_inicio = max(0, duracion - duracion_a_leer)
 
+                cmd_ff = ["ffmpeg", "-v", "error"]
+                if hwaccel:
+                    cmd_ff.extend(["-hwaccel", hwaccel])
+                cmd_ff.extend([
+                    "-ss", str(seg_inicio),
+                    "-i", ruta_video,
+                    "-t", str(duracion_a_leer),
+                    "-f", "null", "-"
+                ])
+
+                try:
+                    res_ff = subprocess.run(cmd_ff, capture_output=True, text=True, timeout=60, creationflags=self._subprocess_flags())
+                    if hwaccel and ("CUDA" in res_ff.stderr or "hwaccel" in res_ff.stderr or "nvdec" in res_ff.stderr.lower()):
+                        cmd_cpu = [x for x in cmd_ff if x not in ("-hwaccel", hwaccel)]
+                        res_ff = subprocess.run(cmd_cpu, capture_output=True, text=True, timeout=60, creationflags=self._subprocess_flags())
+                    lineas_reales = [
+                        l for l in res_ff.stderr.splitlines()
+                        if l.strip() and not any(fp in l for fp in FALSOS_POSITIVOS)
+                    ]
+                    if res_ff.returncode != 0 or lineas_reales:
+                        err_linea = lineas_reales[0] if lineas_reales else "Fallo crítico de decodificación"
+                        problemas.append(f"[{pct}% min {int(seg_inicio//60)}] {err_linea[:150]}")
+                        break
+                except subprocess.TimeoutExpired:
+                    problemas.append(f"[{pct}%] Timeout/Congelación en min {int(seg_inicio//60)}")
+                    break
+
+        if problemas:
+            return ruta_video, tamano, "CON_ERRORES", " | ".join(problemas)
+        return ruta_video, tamano, "OK", "Correcto"
+
+    def _subprocess_flags(self):
+        return subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+
+    def actualizar_estado_ui(self, texto):
+        self.root.after(0, lambda: self.var_estado.set(texto))
+
+    def actualizar_barra(self, valor, texto):
+        self.progress["value"] = valor
+        self.var_estado.set(texto)
+
+    def finalizar_escaneo_ui(self, mensaje):
+        def _reset():
+            self.escaneando = False
+            self.btn_iniciar.config(state=tk.NORMAL)
+            self.btn_reiniciar.config(state=tk.NORMAL)
+            self.btn_detener.config(state=tk.DISABLED)
+            self.var_estado.set(mensaje)
+        self.root.after(0, _reset)
+
+    def al_cerrar(self):
+        if self.escaneando:
+            if not messagebox.askyesno("Escaneo en curso", "Hay un análisis en marcha. ¿Quieres detenerlo y salir?"):
+                return
+            self.stop_event.set()
+        self.guardar_config()
+        self.root.destroy()
 
 if __name__ == "__main__":
-    main()
+    root = tk.Tk()
+    app = VideoAuditorApp(root)
+    root.mainloop()
+
