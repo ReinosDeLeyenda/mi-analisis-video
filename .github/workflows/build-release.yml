@@ -1,0 +1,124 @@
+﻿name: Compilar y Publicar Release (Win / Mac / Linux)
+
+on:
+  push:
+    branches: [ main, master ]
+
+permissions:
+  contents: write
+
+jobs:
+  check-commit:
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.check.outputs.should_release }}
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - name: Comprobar mensaje de commit (version x.x.x)
+        id: check
+        run: |
+          MSG="${{ github.event.head_commit.message }}"
+          echo "Commit message: $MSG"
+          if [[ "$MSG" =~ [Vv]ersion[[:space:]]+([0-9]+\.[0-9]+\.[0-9]+) ]]; then
+            VER="${BASH_REMATCH[1]}"
+            echo "should_release=true" >> $GITHUB_OUTPUT
+            echo "version=$VER" >> $GITHUB_OUTPUT
+            echo "✅ Versión detectada: v$VER"
+          else
+            echo "should_release=false" >> $GITHUB_OUTPUT
+            echo "⏭️ El commit no indica 'version x.x.x'. No se compila release."
+          fi
+
+  build:
+    needs: check-commit
+    if: needs.check-commit.outputs.should_release == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: mi-analisis-video-windows
+            ext: .exe
+          - os: ubuntu-latest
+            name: mi-analisis-video-linux
+            ext: ""
+          - os: macos-latest
+            name: mi-analisis-video-macos
+            ext: ""
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Instalar dependencias en Linux (Tkinter)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-tk tk-dev
+
+      - name: Instalar paquetes Python
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Compilar con PyInstaller
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --collect-all tkinterdnd2 --name "${{ matrix.name }}" mi-analisis-video.py
+
+      - name: Empaquetar para macOS (.app -> .zip)
+        if: matrix.os == 'macos-latest'
+        run: |
+          cd dist
+          zip -r "${{ matrix.name }}.zip" "${{ matrix.name }}.app"
+
+      - name: Descargar paquete opcional FFmpeg + FFprobe (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://gyan.dev" -OutFile "ffmpeg-temp.zip"
+          Expand-Archive -Path "ffmpeg-temp.zip" -DestinationPath "ffmpeg-extracted" -Force
+          New-Item -ItemType Directory -Force -Path "ffmpeg-pack" | Out-Null
+          Get-ChildItem -Path "ffmpeg-extracted" -Recurse -Include "ffmpeg.exe","ffprobe.exe" | Copy-Item -Destination "ffmpeg-pack"
+          Compress-Archive -Path "ffmpeg-pack\*" -DestinationPath "dist\ffmpeg-windows-x64.zip" -Force
+
+      - name: Subir artefacto compilado
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            dist/${{ matrix.name }}${{ matrix.ext }}
+            dist/${{ matrix.name }}.zip
+            dist/ffmpeg-windows-x64.zip
+          if-no-files-found: ignore
+
+  release:
+    needs: [check-commit, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar todos los binarios
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Crear GitHub Release con los ejecutables
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.check-commit.outputs.version }}
+          name: Release v${{ needs.check-commit.outputs.version }}
+          body: |
+            ### Ejecutables compilados automáticamente para v${{ needs.check-commit.outputs.version }}
+            - **Windows:** `mi-analisis-video-windows.exe`
+            - **Linux:** `mi-analisis-video-linux` (dar permisos con `chmod +x`)
+            - **macOS:** `mi-analisis-video-macos.zip`
+
+            ### Descarga opcional (si no tienes FFmpeg instalado en Windows)
+            - **`ffmpeg-windows-x64.zip`:** Contiene `ffmpeg.exe` y `ffprobe.exe`. Descomprímelos en la misma carpeta que `mi-analisis-video-windows.exe` o añádelos al `PATH`.
+          files: artifacts/*

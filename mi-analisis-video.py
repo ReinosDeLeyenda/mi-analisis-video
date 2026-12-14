@@ -197,12 +197,48 @@ class VideoAuditorApp:
         self.tree.column("detalle", width=360, anchor="w")
 
         self.tree.bind("<Double-1>", self.abrir_video_seleccionado)
+        self.tree.bind("<Button-3>", self.mostrar_menu_contextual)
+
+        self.menu_tabla = tk.Menu(self.root, tearoff=0)
+        self.menu_tabla.add_command(label="📂 Abrir ubicación", command=self.abrir_ubicacion_seleccionada)
+        self.menu_tabla.add_command(label="▶ Reproducir vídeo", command=lambda: self.abrir_video_seleccionado(None))
+        self.menu_tabla.add_separator()
+        self.menu_tabla.add_command(label="📊 Ver gráfica de ondas", command=self.ver_ondas_seleccionado)
 
         scroll_y = ttk.Scrollbar(frame_tabla, orient=tk.VERTICAL, command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll_y.set)
 
         self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         scroll_y.pack(side=tk.RIGHT, fill=tk.Y)
+
+    def mostrar_menu_contextual(self, event):
+        fila = self.tree.identify_row(event.y)
+        if fila:
+            self.tree.selection_set(fila)
+            self.menu_tabla.tk_popup(event.x_root, event.y_root)
+
+    def abrir_ubicacion_seleccionada(self):
+        item = self.tree.selection()
+        if not item:
+            return
+        ruta = os.path.normpath(self.tree.item(item[0], "values")[1])
+        if os.path.exists(ruta):
+            if os.name == "nt":
+                subprocess.Popen(["explorer", "/select,", ruta])
+            else:
+                subprocess.Popen(["xdg-open", os.path.dirname(ruta)])
+        elif os.path.exists(os.path.dirname(ruta)):
+            os.startfile(os.path.dirname(ruta))
+        else:
+            messagebox.showwarning("No encontrado", "Ni el archivo ni su carpeta existen ya en esa ruta.")
+
+    def ver_ondas_seleccionado(self):
+        item = self.tree.selection()
+        if not item:
+            return
+        ruta = os.path.normpath(self.tree.item(item[0], "values")[1])
+        if os.path.exists(ruta):
+            self.mostrar_grafica_ondas([ruta])
 
     def abrir_video_seleccionado(self, event):
         item = self.tree.selection()
