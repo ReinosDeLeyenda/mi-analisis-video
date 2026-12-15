@@ -135,27 +135,33 @@ def analizar_video_individual(ruta_video, tamano, paso_pct, seg_muestra, hwaccel
         return ruta_video, tamano, "ERROR_DURACION", " | ".join(problemas)
     ignorados = FALSOS_POSITIVOS + (MICRO_ERRORES_AUDIO if ignorar_micro else ())
 
-    if paso_pct > 0 and tiene_video:
-        puntos = [0] if paso_pct >= 100 else list(range(0, 100, paso_pct)) + [98]
+    es_turbo = (str(paso_pct).lower().startswith("turbo") or paso_pct == -1)
+    if (es_turbo or paso_pct > 0) and tiene_video:
+        if es_turbo:
+            puntos = [0, 98]
+        elif paso_pct >= 100:
+            puntos = [0]
+        else:
+            puntos = list(range(0, 100, paso_pct)) + [98]
         for pct in puntos:
             if stop_event.is_set():
                 return None
-            inicio_seg = 0 if paso_pct >= 100 else (duracion * pct) / 100.0
+            inicio_seg = 0 if (not es_turbo and paso_pct >= 100) else (duracion * pct) / 100.0
             if inicio_seg >= duracion:
                 continue
 
             cmd_ff = ["ffmpeg", "-v", "error"]
             if hwaccel:
                 cmd_ff.extend(["-hwaccel", hwaccel])
-            if paso_pct < 100:
+            if es_turbo or paso_pct < 100:
                 cmd_ff.extend(["-ss", f"{inicio_seg:.2f}", "-t", str(seg_muestra)])
             cmd_ff.extend(["-i", ruta_video, "-f", "null", "-"])
 
             try:
-                res_ff = subprocess.run(cmd_ff, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180 if paso_pct >= 100 else 45, creationflags=subprocess_flags())
+                res_ff = subprocess.run(cmd_ff, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180 if (not es_turbo and paso_pct >= 100) else 45, creationflags=subprocess_flags())
                 if hwaccel and any(x in (res_ff.stderr or "").lower() for x in ("cuda", "hwaccel", "nvdec", "hardware accelerator")):
                     cmd_cpu = [x for x in cmd_ff if x not in ("-hwaccel", hwaccel)]
-                    res_ff = subprocess.run(cmd_cpu, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180 if paso_pct >= 100 else 45, creationflags=subprocess_flags())
+                    res_ff = subprocess.run(cmd_cpu, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180 if (not es_turbo and paso_pct >= 100) else 45, creationflags=subprocess_flags())
 
                 lineas_reales = [l for l in (res_ff.stderr or "").splitlines() if l.strip() and not any(fp in l for fp in ignorados)]
                 if res_ff.returncode != 0 or lineas_reales:
@@ -169,7 +175,7 @@ def analizar_video_individual(ruta_video, tamano, paso_pct, seg_muestra, hwaccel
                 problemas.append(f"[{pct}%] {e}")
                 break
 
-    if paso_pct > 0 and tiene_video and Path(ruta_video).suffix.lower() != ".avi" and not stop_event.is_set():
+    if not es_turbo and paso_pct > 0 and tiene_video and Path(ruta_video).suffix.lower() != ".avi" and not stop_event.is_set():
         saltos = detectar_saltos_tiempo(ruta_video, umbral_seg=20.0)
         for t_ini, t_fin, diff in saltos[:3]:
             problemas.append(f"Salto temporal ({int(t_ini//60)}:{int(t_ini%60):02d} -> {int(t_fin//60)}:{int(t_fin%60):02d}, -{int(diff)}s)")

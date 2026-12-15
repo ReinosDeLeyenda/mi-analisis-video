@@ -62,7 +62,7 @@ class VideoAuditorApp:
         f_par.pack(side=tk.RIGHT, fill=tk.BOTH)
         ttk.Label(f_par, text="Muestreo (%):").grid(row=0, column=0, padx=4, sticky="w")
         self.var_porcentaje = tk.StringVar()
-        ttk.Combobox(f_par, textvariable=self.var_porcentaje, width=7, state="readonly", values=("0", "5", "10", "20", "25", "50", "100")).grid(row=0, column=1, padx=4)
+        ttk.Combobox(f_par, textvariable=self.var_porcentaje, width=7, state="readonly", values=("Turbo", "0", "5", "10", "20", "25", "50", "100")).grid(row=0, column=1, padx=4)
         ttk.Label(f_par, text="Segs/muestra:").grid(row=0, column=2, padx=4, sticky="w")
         self.var_segundos = tk.StringVar()
         ttk.Spinbox(f_par, from_=1, to=30, textvariable=self.var_segundos, width=5).grid(row=0, column=3, padx=4)
@@ -121,7 +121,7 @@ class VideoAuditorApp:
         recargar_tabla(self)
 
     def guardar_config_actual(self):
-        self.config.update({"rutas": self.rutas, "porcentaje": int(self.var_porcentaje.get()), "segundos": int(self.var_segundos.get()), "hwaccel": self.var_hwaccel.get(), "hilos": int(self.var_hilos.get()), "ignorar_microerrores": bool(self.var_ignorar_micro.get())})
+        self.config.update({"rutas": self.rutas, "porcentaje": (-1 if self.var_porcentaje.get() == "Turbo" else int(self.var_porcentaje.get())), "segundos": int(self.var_segundos.get()), "hwaccel": self.var_hwaccel.get(), "hilos": int(self.var_hilos.get()), "ignorar_microerrores": bool(self.var_ignorar_micro.get())})
         self.db.guardar_config(self.config)
 
     def agregar_ruta(self):
@@ -184,7 +184,7 @@ class VideoAuditorApp:
             self.root.after(0, lambda: (self.btn_iniciar.config(state=tk.NORMAL), self.btn_detener.config(state=tk.DISABLED), self.var_estado.set(f"Al dia ({salt} saltados).")))
             return
         self.root.after(0, lambda: self.progress.config(maximum=len(pend), value=0))
-        pct, seg, hw, ign = int(self.var_porcentaje.get()), int(self.var_segundos.get()), None if self.var_hwaccel.get() == "none" else self.var_hwaccel.get(), bool(self.var_ignorar_micro.get())
+        pct, seg, hw, ign = (-1 if self.var_porcentaje.get() == "Turbo" else int(self.var_porcentaje.get())), int(self.var_segundos.get()), None if self.var_hwaccel.get() == "none" else self.var_hwaccel.get(), bool(self.var_ignorar_micro.get())
         comp, err = 0, 0
         with concurrent.futures.ThreadPoolExecutor(max_workers=int(self.var_hilos.get())) as ex:
             futs = {ex.submit(analizar_video_individual, r, t, pct, seg, hw, ign, self.stop_event): r for r, t in pend}
