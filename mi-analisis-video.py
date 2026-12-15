@@ -121,7 +121,7 @@ class VideoAuditorApp:
     def restaurar_estado_ui(self):
         self.rutas = list(self.config.get("rutas", []))
         for r in self.rutas: self.listbox_rutas.insert(tk.END, r)
-        val_p = self.config.get("porcentaje", 10); self.var_porcentaje.set("Turbo" if str(val_p) in ("-1", "Turbo") else str(val_p))
+        val_p = self.config.get("porcentaje", "Turbo"); self.var_porcentaje.set("Turbo" if str(val_p) in ("-1", "Turbo") else str(val_p))
         self.var_segundos.set(str(self.config.get("segundos", 2)))
         self.var_hwaccel.set(self.config.get("hwaccel", "auto"))
         self.var_hilos.set(str(self.config.get("hilos", 4)))

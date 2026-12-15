@@ -107,7 +107,7 @@ class GestorPersistencia:
     def cargar_config(self):
         default = {
             "rutas": [],
-            "porcentaje": 10,
+            "porcentaje": "Turbo",
             "segundos": 2,
             "hwaccel": "auto",
             "hilos": 4,
