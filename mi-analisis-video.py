@@ -20,6 +20,9 @@ DB_FILE = "progreso_auditor.db"
 EXTENSIONES = {".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm", ".m4v", ".ts"}
 
 FALSOS_POSITIVOS = (
+    "Missing reference picture",
+    "reference picture missing during reorder",
+    "reference picture missing during reorder",
     "no keyframe",
     "Header missing",
     "non monotonically",
@@ -48,7 +51,9 @@ MICRO_ERRORES_AUDIO = (
     "new coupling coordinates must be present",
     "Error while decoding MPEG audio frame",
     "unable to determine channel mode",
-    "new bit allocation info must be present"
+    "new bit allocation info must be present",
+    "invalid coupling range",
+    "invalid coupling range"
 )
 
 class VideoAuditorApp:
@@ -93,7 +98,7 @@ class VideoAuditorApp:
             ruta_video
         ]
         try:
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=30, creationflags=self._subprocess_flags())
+            res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, creationflags=self._subprocess_flags())
             if res.returncode != 0:
                 return saltos
             tiempos = []
@@ -110,6 +115,38 @@ class VideoAuditorApp:
                 diff = tiempos[i] - tiempos[i - 1]
                 if diff > umbral_seg:
                     saltos.append((tiempos[i - 1], tiempos[i], diff))
+        except Exception:
+            pass
+        return saltos
+
+    def detectar_saltos_audio(self, ruta_video, umbral_seg=15.0):
+        """Revisa timestamps de paquetes de audio para detectar huecos o saltos internos del muxer."""
+        saltos = []
+        cmd = [
+            "ffprobe", "-v", "error",
+            "-select_streams", "a:0",
+            "-show_entries", "packet=pts_time",
+            "-of", "csv=p=0",
+            ruta_video
+        ]
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, creationflags=self._subprocess_flags())
+            if res.returncode != 0:
+                return saltos
+            prev_t = None
+            for linea in res.stdout.splitlines()[::25]:  # Muestrea cada 25 paquetes (~0.8s) para máxima velocidad
+                val = linea.strip().rstrip(",")
+                if not val or val == "N/A":
+                    continue
+                try:
+                    t = float(val)
+                except ValueError:
+                    continue
+                if prev_t is not None:
+                    diff = t - prev_t
+                    if diff > umbral_seg or diff < -2.0:
+                        saltos.append((prev_t, t, diff))
+                prev_t = t
         except Exception:
             pass
         return saltos
@@ -276,6 +313,7 @@ class VideoAuditorApp:
         self.menu_tabla.add_separator()
         self.menu_tabla.add_command(label="📊 Ver gráfica de ondas", command=self.ver_ondas_seleccionado)
         self.menu_tabla.add_command(label="🩹 Pegar audio (rellenar pista incompleta)", command=self.pegar_audio_seleccionado)
+        self.menu_tabla.add_command(label="✂️ Recortar vídeo sobrante (ajustar al audio)", command=self.recortar_video_seleccionado)
         self.menu_tabla.add_separator()
         self.menu_tabla.add_command(label="🔄 Reanalizar seleccionado", command=self.reanalizar_seleccionado)
         self.menu_tabla.add_command(label="🔧 Reparar índice (Remux MKV)", command=self.reparar_seleccionado)
@@ -323,7 +361,7 @@ class VideoAuditorApp:
         def _worker():
             cmd = ["ffmpeg", "-y", "-v", "error", "-i", ruta_origen, "-map", "0", "-c", "copy", ruta_salida]
             try:
-                res = subprocess.run(cmd, capture_output=True, text=True, timeout=300, creationflags=self._subprocess_flags())
+                res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, creationflags=self._subprocess_flags())
                 if res.returncode == 0 and os.path.exists(ruta_salida):
                     self.root.after(0, lambda: self.var_estado.set(f"✅ Índice reparado: {os.path.basename(ruta_salida)}"))
                     self.root.after(0, lambda: messagebox.showinfo("Reparación completada", f"Se ha creado el archivo con índice reconstruido:\n\n{self.censurar_ruta(ruta_salida)}"))
@@ -397,6 +435,69 @@ class VideoAuditorApp:
                 pass
         return 0.0
 
+    def recortar_video_seleccionado(self):
+        seleccion = self.tree.selection()
+        if not seleccion:
+            return
+        rutas = []
+        for iid in seleccion:
+            r = os.path.normpath(self.rutas_reales_tree.get(iid, self.tree.item(iid, "values")[1]))
+            if os.path.exists(r):
+                rutas.append(r)
+        if rutas:
+            self.iniciar_recortar_video(rutas)
+
+    def iniciar_recortar_video(self, rutas):
+        self.var_estado.set(f"✂️ Recortando vídeo sobrante en {len(rutas)} archivo(s)...")
+        threading.Thread(target=self._hilo_recortar_video, args=(rutas,), daemon=True).start()
+
+    def _hilo_recortar_video(self, rutas):
+        recortados = 0
+        for ruta_video in rutas:
+            try:
+                res = subprocess.run(
+                    ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,duration:stream_tags=DURATION", "-of", "json", ruta_video],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, creationflags=self._subprocess_flags()
+                )
+                datos = json.loads(res.stdout or "{}")
+                dur_vid = float(datos.get("format", {}).get("duration", 0))
+                audios = [s for s in datos.get("streams", []) if s.get("codec_type") == "audio"]
+                durs_a = [self._obtener_duracion_stream(a) for a in audios if self._obtener_duracion_stream(a) > 0]
+
+                if not durs_a or dur_vid <= 0:
+                    continue
+
+                fin_audio = max(durs_a)
+                if (dur_vid - fin_audio) <= 5:
+                    continue
+
+                carpeta = os.path.dirname(ruta_video)
+                nombre = os.path.basename(ruta_video)
+                temp_out = os.path.join(carpeta, f"TEMP_REC_{nombre}")
+
+                self.actualizar_estado_ui(f"✂️ Recortando {nombre} a {int(fin_audio//60)}:{int(fin_audio%60):02d}...")
+                cmd = [
+                    "ffmpeg", "-y", "-v", "error",
+                    "-i", ruta_video,
+                    "-t", str(fin_audio),
+                    "-map", "0",
+                    "-c", "copy",
+                    temp_out
+                ]
+                res_ff = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180, creationflags=self._subprocess_flags())
+                if res_ff.returncode == 0 and os.path.exists(temp_out) and os.path.getsize(temp_out) > 1024:
+                    os.remove(ruta_video)
+                    os.rename(temp_out, ruta_video)
+                    recortados += 1
+                elif os.path.exists(temp_out):
+                    os.remove(temp_out)
+            except Exception:
+                pass
+
+        self.actualizar_estado_ui(f"✅ Recorte finalizado: {recortados}/{len(rutas)} archivo(s) ajustados. Pulsa 'Reanalizar Selec.' para verificar.")
+        if recortados > 0:
+            self.root.after(0, lambda: messagebox.showinfo("Vídeo Recortado", f"Se recortó el vídeo sobrante en {recortados} archivo(s) sin pérdida de calidad.\n\nSelecciona las filas y pulsa '🔄 Reanalizar Selec.' para limpiarlos de la lista."))
+
     def pegar_audio_seleccionado(self):
         item = self.tree.selection()
         if not item:
@@ -413,9 +514,9 @@ class VideoAuditorApp:
         try:
             res = subprocess.run(
                 ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=index,codec_type,codec_name,sample_rate,channels,duration:stream_tags=DURATION,language,title", "-of", "json", ruta_video],
-                capture_output=True, text=True, timeout=20, creationflags=self._subprocess_flags()
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, creationflags=self._subprocess_flags()
             )
-            datos = json.loads(res.stdout)
+            datos = json.loads(res.stdout or "{}")
             dur_total = float(datos.get("format", {}).get("duration", 0))
             audios = [s for s in datos.get("streams", []) if s.get("codec_type") == "audio"]
 
@@ -469,7 +570,7 @@ class VideoAuditorApp:
 
             cmd = ["ffmpeg", "-y", "-v", "error", "-i", ruta_video, "-filter_complex", filtro] + map_args + [salida]
 
-            res_ff = subprocess.run(cmd, capture_output=True, text=True, timeout=300, creationflags=self._subprocess_flags())
+            res_ff = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, creationflags=self._subprocess_flags())
             if res_ff.returncode == 0 and os.path.exists(salida):
                 self.actualizar_estado_ui(f"✅ Audio pegado correctamente: {os.path.basename(salida)}")
                 self.root.after(0, lambda s=salida: messagebox.showinfo("Audio Reparado", f"Se ha creado el archivo con el audio completo:\n\n{self.censurar_ruta(s)}"))
@@ -532,7 +633,7 @@ class VideoAuditorApp:
                     detectados.append(unidad)
             # 2. Rutas UNC conectadas (\\servidor\recurso)
             try:
-                res = subprocess.run(["net", "use"], capture_output=True, text=True, timeout=5, creationflags=self._subprocess_flags())
+                res = subprocess.run(["net", "use"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5, creationflags=self._subprocess_flags())
                 for linea in res.stdout.splitlines():
                     for parte in linea.split():
                         if parte.startswith("\\\\") and os.path.exists(parte):
@@ -623,9 +724,9 @@ class VideoAuditorApp:
             try:
                 res_info = subprocess.run(
                     ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=index,codec_name,duration:stream_tags=language,DURATION", "-select_streams", "a", "-of", "json", vid],
-                    capture_output=True, text=True, timeout=15, creationflags=self._subprocess_flags()
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15, creationflags=self._subprocess_flags()
                 )
-                data_info = json.loads(res_info.stdout)
+                data_info = json.loads(res_info.stdout or "{}")
                 duracion_seg = float(data_info.get("format", {}).get("duration", 0))
                 pistas_audio = data_info.get("streams", [])
             except Exception:
@@ -634,6 +735,15 @@ class VideoAuditorApp:
             if not pistas_audio:
                 ttk.Label(tab, text="⚠️ Este archivo no contiene pistas de audio.", foreground="red").pack(expand=True)
                 continue
+
+            durs_validas = [self._obtener_duracion_stream(p) for p in pistas_audio if self._obtener_duracion_stream(p) > 0]
+            if durs_validas and duracion_seg > 0 and max(durs_validas) < (duracion_seg - 10):
+                fin_real = max(durs_validas)
+                ttk.Button(
+                    header_tab,
+                    text=f"✂️ Recortar vídeo sobrante en {int(fin_real//60)}:{int(fin_real%60):02d}",
+                    command=lambda v=vid: self.iniciar_recortar_video([v])
+                ).pack(side=tk.RIGHT, padx=4)
 
             if len(pistas_audio) >= 2:
                 dur_p1 = self._obtener_duracion_stream(pistas_audio[0])
@@ -666,7 +776,7 @@ class VideoAuditorApp:
                     "-filter_complex", f"[0:a:{a_idx}]aformat=channel_layouts=mono,showwavespic=s={ancho_w}x{alto_pista}:colors=#1f77b4:scale=sqrt",
                     "-frames:v", "1", img_path
                 ]
-                res = subprocess.run(cmd_wave, capture_output=True, text=True, timeout=45, creationflags=self._subprocess_flags())
+                res = subprocess.run(cmd_wave, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=45, creationflags=self._subprocess_flags())
                 if res.returncode == 0 and os.path.exists(img_path):
                     foto = tk.PhotoImage(file=img_path)
                     self.ondas_imagenes.append(foto)
@@ -704,7 +814,7 @@ class VideoAuditorApp:
                     if duracion_seg > 0:
                         # Detectar marcas de tiempo exactas con errores en esta pista
                         cmd_err = ["ffmpeg", "-v", "error", "-stats", "-stats_period", "1", "-i", vid, "-map", f"0:a:{a_idx}", "-f", "null", "-"]
-                        res_err = subprocess.run(cmd_err, capture_output=True, text=True, timeout=60, creationflags=self._subprocess_flags())
+                        res_err = subprocess.run(cmd_err, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, creationflags=self._subprocess_flags())
                         ultimo_t = 0.0
                         tiempos_fallo = []
                         import re
@@ -946,11 +1056,11 @@ class VideoAuditorApp:
             "-of", "json", ruta_video
         ]
         try:
-            res = subprocess.run(cmd_probe, capture_output=True, text=True, timeout=30, creationflags=self._subprocess_flags())
+            res = subprocess.run(cmd_probe, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, creationflags=self._subprocess_flags())
             if res.returncode != 0:
                 return ruta_video, tamano, "CORRUPTO_CABECERA", res.stderr.strip()[:200]
 
-            datos = json.loads(res.stdout)
+            datos = json.loads(res.stdout or "{}")
             streams = datos.get("streams", [])
             tiene_video = any(s.get("codec_type") == "video" for s in streams)
             tiene_audio = any(s.get("codec_type") == "audio" for s in streams)
@@ -1016,10 +1126,10 @@ class VideoAuditorApp:
                 ])
 
                 try:
-                    res_ff = subprocess.run(cmd_ff, capture_output=True, text=True, timeout=60, creationflags=self._subprocess_flags())
-                    if hwaccel and ("CUDA" in res_ff.stderr or "hwaccel" in res_ff.stderr or "nvdec" in res_ff.stderr.lower()):
+                    res_ff = subprocess.run(cmd_ff, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, creationflags=self._subprocess_flags())
+                    if hwaccel and any(x in res_ff.stderr.lower() for x in ("cuda", "hwaccel", "nvdec", "hardware accelerator")):
                         cmd_cpu = [x for x in cmd_ff if x not in ("-hwaccel", hwaccel)]
-                        res_ff = subprocess.run(cmd_cpu, capture_output=True, text=True, timeout=60, creationflags=self._subprocess_flags())
+                        res_ff = subprocess.run(cmd_cpu, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, creationflags=self._subprocess_flags())
                     ignorados = FALSOS_POSITIVOS + (MICRO_ERRORES_AUDIO if self.var_ignorar_micro.get() else ())
                     lineas_reales = [
                         l for l in res_ff.stderr.splitlines()
@@ -1041,6 +1151,13 @@ class VideoAuditorApp:
                 problemas.append(f"Salto temporal ({m1}:{s1:02d} -> {m2}:{s2:02d}, -{int(diff)}s)")
             if len(saltos) > 3:
                 problemas.append(f"(+{len(saltos)-3} saltos más)")
+
+            if tiene_audio:
+                saltos_a = self.detectar_saltos_audio(ruta_video, umbral_seg=15.0)
+                for t_ini, t_fin, diff in saltos_a[:2]:
+                    m1, s1 = divmod(int(t_ini), 60)
+                    m2, s2 = divmod(int(t_fin), 60)
+                    problemas.append(f"Salto/desfase audio ({m1}:{s1:02d} -> {m2}:{s2:02d})")
 
         if problemas:
             return ruta_video, tamano, "CON_ERRORES", " | ".join(problemas)

@@ -43,3 +43,6 @@ dist/
 
 # Ejecutables
 *.exe
+
+#otros
+progreso_auditor.db
