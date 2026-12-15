@@ -8,6 +8,7 @@ except ImportError:
     HAS_DND = False
 
 from config_db import EXTENSIONES, GestorPersistencia, censurar_ruta
+from ffmpeg_setup import asegurar_ffmpeg_en_path, ffmpeg_disponible, verificar_o_descargar_ffmpeg
 from motor_ffmpeg import analizar_video_individual
 from ui_acciones import lanzar_ondas_hilo, lanzar_pegar_audio_hilo, lanzar_reanalisis_hilo, lanzar_recorte_hilo
 from ui_overlay import recargar_tabla
@@ -25,6 +26,8 @@ class VideoAuditorApp:
         self.config = self.db.cargar_config()
         self.crear_interfaz()
         self.restaurar_estado_ui()
+        asegurar_ffmpeg_en_path()
+        self.root.after(300, lambda: verificar_o_descargar_ffmpeg(self))
 
     def crear_interfaz(self):
         main = ttk.Frame(self.root, padding="10")
@@ -153,6 +156,9 @@ class VideoAuditorApp:
         if vids: lanzar_ondas_hilo(self, vids)
 
     def iniciar_escaneo(self):
+        if not ffmpeg_disponible():
+            verificar_o_descargar_ffmpeg(self, al_terminar_ok=self.iniciar_escaneo)
+            return
         if not self.rutas: return
         self.guardar_config_actual()
         self.escaneando = True
