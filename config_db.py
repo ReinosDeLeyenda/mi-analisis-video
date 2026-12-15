@@ -37,7 +37,7 @@ FALSOS_POSITIVOS = (
     "number of reference frames"
 )
 
-MICRO_ERRORES_AUDIO = (
+MICRO_ERRORES = (
     "big_values too big",
     "invalid block type",
     "invalid frame size",
@@ -48,8 +48,13 @@ MICRO_ERRORES_AUDIO = (
     "unable to determine channel mode",
     "new bit allocation info must be present",
     "invalid coupling range",
-    "Decode error rate"
+    "Decode error rate",
+    "dec:mp3float",
+    "Error at MB:",
+    "corrupt decoded frame",
+    "incomplete frame"
 )
+MICRO_ERRORES_AUDIO = MICRO_ERRORES
 
 def censurar_ruta(ruta):
     ruta_cens = re.sub(r'^[A-Za-z]:\\Users\\[^\\]+', '~', ruta, flags=re.IGNORECASE)
