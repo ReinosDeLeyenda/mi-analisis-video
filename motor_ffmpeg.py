@@ -84,7 +84,7 @@ def analizar_video_individual(ruta_video, tamano, paso_pct, seg_muestra, hwaccel
     except Exception:
         pass
 
-    cmd_probe = ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,duration:stream_tags=DURATION,language", "-of", "json", ruta_video]
+    cmd_probe = ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,codec_tag_string,duration:stream_tags=DURATION,language", "-of", "json", ruta_video]
     try:
         res = subprocess.run(cmd_probe, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, creationflags=subprocess_flags())
         if res.returncode != 0:
@@ -106,6 +106,11 @@ def analizar_video_individual(ruta_video, tamano, paso_pct, seg_muestra, hwaccel
             return ruta_video, tamano, "OK", "Índice reconstruible (reproducible)"
 
     problemas = []
+    for idx_s, s in enumerate(streams):
+        if s.get("codec_tag_string") in ("enca", "encv") or (s.get("codec_type") == "audio" and s.get("codec_name") in ("none", "")):
+            lang_e = s.get("tags", {}).get("language", f"#{idx_s}").upper()
+            problemas.append(f"Pista [{lang_e}] cifrada con DRM (enca) o sin códec")
+
     if not tiene_video:
         problemas.append("Sin pista de vídeo")
 
@@ -159,12 +164,12 @@ def analizar_video_individual(ruta_video, tamano, paso_pct, seg_muestra, hwaccel
 
             try:
                 res_ff = subprocess.run(cmd_ff, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180 if (not es_turbo and paso_pct >= 100) else 45, creationflags=subprocess_flags())
-                if hwaccel and any(x in (res_ff.stderr or "").lower() for x in ("cuda", "hwaccel", "nvdec", "hardware accelerator")):
+                if hwaccel and (res_ff.returncode != 0 or any(x in (res_ff.stderr or "").lower() for x in ("cuda", "hwaccel", "nvdec", "hardware accelerator"))):
                     cmd_cpu = [x for x in cmd_ff if x not in ("-hwaccel", hwaccel)]
                     res_ff = subprocess.run(cmd_cpu, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180 if (not es_turbo and paso_pct >= 100) else 45, creationflags=subprocess_flags())
 
                 lineas_reales = [l for l in (res_ff.stderr or "").splitlines() if l.strip() and not any(fp in l for fp in ignorados)]
-                if res_ff.returncode != 0 or lineas_reales:
+                if lineas_reales:
                     err_linea = lineas_reales[0] if lineas_reales else "Error de decodificación FFmpeg"
                     problemas.append(f"[{pct}% min {int(inicio_seg // 60)}] {err_linea[:300]}")
                     break

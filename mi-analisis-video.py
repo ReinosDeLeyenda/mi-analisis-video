@@ -9,7 +9,7 @@ except ImportError:
 
 from config_db import EXTENSIONES, GestorPersistencia, censurar_ruta
 from motor_ffmpeg import analizar_video_individual
-from ui_acciones import lanzar_ondas_hilo, lanzar_reanalisis_hilo, lanzar_recorte_hilo
+from ui_acciones import lanzar_ondas_hilo, lanzar_pegar_audio_hilo, lanzar_reanalisis_hilo, lanzar_recorte_hilo
 from ui_overlay import recargar_tabla
 from ventanas_ui import abrir_ventana_diagnostico
 
@@ -97,9 +97,12 @@ class VideoAuditorApp:
 
         self.menu = tk.Menu(self.root, tearoff=0)
         self.menu.add_command(label="Abrir ubicacion", command=self.abrir_ubicacion)
+        self.menu.add_command(label="Reproducir video", command=lambda: self.abrir_video_seleccionado(None))
+        self.menu.add_separator()
         self.menu.add_command(label="Ver grafica de ondas", command=lambda: lanzar_ondas_hilo(self, [self._ruta_sel()]) if self._ruta_sel() else None)
         self.menu.add_command(label="Analisis profundo", command=lambda: abrir_ventana_diagnostico(self.root, self._ruta_sel()) if self._ruta_sel() else None)
         self.menu.add_command(label="Recortar video sobrante", command=lambda: lanzar_recorte_hilo(self, [self._ruta_fila(i) for i in self.tree.selection()]))
+        self.menu.add_command(label="Pegar audio (rellenar pista incompleta)", command=lambda: self.iniciar_pegar_audio(self._ruta_sel()) if self._ruta_sel() else None)
         self.menu.add_command(label="Reanalizar seleccionado", command=self.reanalizar_seleccionado)
         self.menu.add_command(label="Ignorar archivo(s)", command=self.ignorar_seleccionado)
 
@@ -221,6 +224,9 @@ class VideoAuditorApp:
     def abrir_video_seleccionado(self, ev):
         r = self._ruta_sel()
         if r and os.path.exists(r): os.startfile(r)
+
+    def iniciar_pegar_audio(self, ruta):
+        if ruta and os.path.exists(ruta): lanzar_pegar_audio_hilo(self, ruta)
 
     def reanalizar_seleccionado(self):
         sel = self.tree.selection()

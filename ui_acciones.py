@@ -94,3 +94,75 @@ def lanzar_recorte_hilo(app, rutas):
             ocultar_overlay(app)
         app.actualizar_estado_ui(f"Recorte finalizado: {rec}/{len(rutas)} archivo(s).")
     threading.Thread(target=_run, daemon=True).start()
+
+def lanzar_pegar_audio_hilo(app, ruta_video):
+    mostrar_overlay(app, "Pegando pista de audio", f"Analizando pistas en {os.path.basename(ruta_video)}...")
+    def _run():
+        try:
+            res = subprocess.run(
+                ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=index,codec_type,codec_name,sample_rate,channels,duration:stream_tags=DURATION,language,title", "-of", "json", ruta_video],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, creationflags=subprocess_flags()
+            )
+            datos = json.loads(res.stdout or "{}")
+            dur_total = float(datos.get("format", {}).get("duration", 0))
+            audios = [s for s in datos.get("streams", list()) if s.get("codec_type") == "audio"]
+
+            if len(audios) < 2:
+                ocultar_overlay(app)
+                app.root.after(0, lambda: messagebox.showwarning("No compatible", "Este video necesita al menos 2 pistas de audio."))
+                return
+
+            dur_a1 = obtener_duracion_stream(audios[0])
+            dur_a2 = obtener_duracion_stream(audios[1])
+
+            if 0 < dur_a1 < (max(dur_total, dur_a2) - 3):
+                pista_corta, pista_fuente, dur_corta = 0, 1, dur_a1
+            elif 0 < dur_a2 < (max(dur_total, dur_a1) - 3):
+                pista_corta, pista_fuente, dur_corta = 1, 0, dur_a2
+            else:
+                ocultar_overlay(app)
+                app.root.after(0, lambda: messagebox.showinfo("Audio completo", "Ambas pistas de audio cubren ya practicamente todo el episodio."))
+                return
+
+            punto_corte = max(0.0, dur_corta - 1.0)
+            sr = audios[pista_corta].get("sample_rate", "48000")
+            canales = str(audios[pista_corta].get("channels", 2))
+            layout = "stereo" if canales == "2" else "5.1"
+
+            base, _ = os.path.splitext(ruta_video)
+            salida = f"{base}_audio_reparado.mkv"
+
+            actualizar_overlay(app, f"Uniendo Pista {pista_corta + 1} + Pista {pista_fuente + 1} desde {int(punto_corte//60)}:{int(punto_corte%60):02d}...")
+
+            filtro = (
+                f"[0:a:{pista_corta}]atrim=0:{punto_corte},asetpts=PTS-STARTPTS,aresample={sr}:async=1,aformat=channel_layouts={layout}[a1];"
+                f"[0:a:{pista_fuente}]atrim=start={punto_corte},asetpts=PTS-STARTPTS,aresample={sr}:async=1,aformat=channel_layouts={layout}[a2];"
+                f"[a1][a2]concat=n=2:v=0:a=1[aout]"
+            )
+
+            tags_corta = audios[pista_corta].get("tags", {})
+            meta_args = list()
+            if tags_corta.get("language"):
+                meta_args.extend([f"-metadata:s:a:{pista_corta}", f"language={tags_corta['language']}"])
+            if tags_corta.get("title"):
+                meta_args.extend([f"-metadata:s:a:{pista_corta}", f"title={tags_corta['title']}"])
+
+            if pista_corta == 0:
+                map_args = ["-map", "0:v:0", "-map", "[aout]", "-map", "0:a:1", "-map", "0:s?", "-c:v", "copy", "-c:a:0", "ac3", "-b:a:0", "384k", "-c:a:1", "copy", "-c:s", "copy", "-disposition:a:0", "default"] + meta_args
+            else:
+                map_args = ["-map", "0:v:0", "-map", "0:a:0", "-map", "[aout]", "-map", "0:s?", "-c:v", "copy", "-c:a:0", "copy", "-c:a:1", "ac3", "-b:a:1", "384k", "-c:s", "copy", "-disposition:a:0", "default"] + meta_args
+
+            cmd = ["ffmpeg", "-y", "-v", "error", "-i", ruta_video, "-filter_complex", filtro] + map_args + [salida]
+            res_ff = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, creationflags=subprocess_flags())
+            ocultar_overlay(app)
+
+            if res_ff.returncode == 0 and os.path.exists(salida):
+                app.actualizar_estado_ui(f"Audio pegado correctamente: {os.path.basename(salida)}")
+                app.root.after(0, lambda s=salida: messagebox.showinfo("Audio Reparado", f"Creado:\n{censurar_ruta(s)}"))
+            else:
+                err = (res_ff.stderr or "").strip()[:300]
+                app.root.after(0, lambda e=err: messagebox.showerror("Error FFmpeg", f"No se pudo unir el audio:\n{e}"))
+        except Exception as ex:
+            ocultar_overlay(app)
+            app.root.after(0, lambda e=str(ex): messagebox.showerror("Error", e))
+    threading.Thread(target=_run, daemon=True).start()

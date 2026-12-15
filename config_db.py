@@ -14,6 +14,7 @@ EXTENSIONES = {
 
 FALSOS_POSITIVOS = (
     "Missing reference picture",
+    "Decoding requested, but no decoder found",
     "reference picture missing during reorder",
     "File ended prematurely",
     "Overread SPS by",
