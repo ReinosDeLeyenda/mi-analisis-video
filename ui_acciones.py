@@ -82,7 +82,7 @@ def lanzar_recorte_hilo(app, rutas):
                         continue
                 temp_out = os.path.join(os.path.dirname(ruta_video), f"TEMP_REC_{nombre}")
                 actualizar_overlay(app, f"Recortando {nombre}...")
-                cmd = ["ffmpeg", "-y", "-v", "error", "-i", ruta_video, "-t", str(fin_audio), "-map", "0", "-c", "copy", temp_out]
+                cmd = ["ffmpeg", "-y", "-v", "error", "-i", ruta_video, "-t", str(fin_audio), "-map", "0:v", "-map", "0:a", "-map", "0:s?", "-c", "copy", temp_out]
                 r_ff = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180, creationflags=subprocess_flags())
                 if r_ff.returncode == 0 and os.path.exists(temp_out) and os.path.getsize(temp_out) > 1024:
                     os.remove(ruta_video)
@@ -165,4 +165,132 @@ def lanzar_pegar_audio_hilo(app, ruta_video):
         except Exception as ex:
             ocultar_overlay(app)
             app.root.after(0, lambda e=str(ex): messagebox.showerror("Error", e))
+    threading.Thread(target=_run, daemon=True).start()
+def lanzar_reparacion_profunda_hilo(app, rutas):
+    mostrar_overlay(app, "Reparando videos muy rotos", f"Reconstruyendo contenedor ({len(rutas)} archivo)...")
+    def _run():
+        import re, tempfile
+        reparados = 0
+        temp_dir = tempfile.gettempdir()
+        try:
+            for ruta_video in rutas:
+                nombre = os.path.basename(ruta_video)
+                actualizar_overlay(app, f"Analizando flujos de {nombre}...")
+
+                res = subprocess.run(
+                    ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=index,codec_type,codec_name,r_frame_rate,duration:stream_tags=DURATION,language", "-of", "json", ruta_video],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=25, creationflags=subprocess_flags()
+                )
+                datos = json.loads(res.stdout or "{}")
+                streams = datos.get("streams", list())
+                videos = [s for s in streams if s.get("codec_type") == "video"]
+                audios = [s for s in streams if s.get("codec_type") == "audio"]
+                subs = [s for s in streams if s.get("codec_type") == "subtitle"]
+
+                if not videos:
+                    continue
+
+                v_codec = videos[0].get("codec_name", "h264")
+                fps = videos[0].get("r_frame_rate", "24000/1001")
+                if not fps or fps == "0/0":
+                    fps = "24000/1001"
+
+                durs_a = [obtener_duracion_stream(a) for a in audios if obtener_duracion_stream(a) > 0]
+                dur_obj = max(durs_a) if durs_a else float(datos.get("format", {}).get("duration", 0))
+
+                ext_raw = ".hevc" if v_codec in ("hevc", "h265") else ".h264"
+                pid = os.getpid()
+                raw_v = os.path.join(temp_dir, f"rep_raw_{pid}{ext_raw}")
+                tmp_mp4 = os.path.join(temp_dir, f"rep_tmp_{pid}.mp4")
+                tmp_out = os.path.join(os.path.dirname(ruta_video), f"TEMP_REPARADO_{os.path.splitext(nombre)[0]}.mkv")
+
+                for p_clean in (raw_v, tmp_mp4, tmp_out):
+                    if os.path.exists(p_clean):
+                        os.remove(p_clean)
+
+                # 1. Extraer flujo crudo de video
+                actualizar_overlay(app, f"[1/3] Extrayendo flujo crudo ({v_codec}) de {nombre}...")
+                r1 = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", ruta_video, "-map", "0:v:0", "-c:v", "copy", raw_v], capture_output=True, text=True, timeout=180, creationflags=subprocess_flags())
+                if r1.returncode != 0 or not os.path.exists(raw_v):
+                    continue
+
+                # 2. Reconstruir timestamps limpios via MP4 + audios
+                actualizar_overlay(app, f"[2/3] Reconstruyendo marcas de tiempo y audio de {nombre}...")
+                r2 = subprocess.run(["ffmpeg", "-y", "-v", "error", "-r", fps, "-i", raw_v, "-i", ruta_video, "-map", "0:v:0", "-map", "1:a?", "-c", "copy", tmp_mp4], capture_output=True, text=True, timeout=180, creationflags=subprocess_flags())
+                if os.path.exists(raw_v):
+                    os.remove(raw_v)
+                if r2.returncode != 0 or not os.path.exists(tmp_mp4):
+                    continue
+
+                # 3. Rescatar y sanear subtitulos si existen
+                actualizar_overlay(app, f"[3/3] Rescatando subtitulos y empaquetando MKV de {nombre}...")
+                sub_files = list()
+                cmd_final = ["ffmpeg", "-y", "-v", "error", "-i", tmp_mp4]
+                map_args = ["-map", "0"]
+                meta_args = list()
+
+                if subs and dur_obj > 10:
+                    max_seg = int(dur_obj) + 1
+                    h_max, rem = divmod(max_seg, 3600)
+                    m_max, s_max = divmod(rem, 60)
+                    ts_tope = f"{h_max}:{m_max:02d}:{s_max:02d}.00"
+
+                    for s_i, s_info in enumerate(subs):
+                        s_path = os.path.join(temp_dir, f"rep_sub_{pid}_{s_i}.ass")
+                        r_sub = subprocess.run(["ffmpeg", "-y", "-v", "error", "-err_detect", "ignore_err", "-i", ruta_video, "-map", f"0:s:{s_i}", s_path], capture_output=True, text=True, timeout=60, creationflags=subprocess_flags())
+                        if r_sub.returncode == 0 and os.path.exists(s_path):
+                            try:
+                                with open(s_path, "r", encoding="utf-8", errors="replace") as fs:
+                                    lineas_s = fs.readlines()
+                                lineas_limpias = list()
+                                for ln in lineas_s:
+                                    if ln.startswith("Dialogue:"):
+                                        partes_d = ln.split(",", 3)
+                                        if len(partes_d) >= 3:
+                                            t_ini = partes_d[1].strip()
+                                            t_fin = partes_d[2].strip()
+                                            p_ini = t_ini.split(":")
+                                            seg_ini = int(p_ini[0])*3600 + int(p_ini[1])*60 + float(p_ini[2]) if len(p_ini) == 3 else 0
+                                            if seg_ini > dur_obj:
+                                                continue
+                                            p_fin = t_fin.split(":")
+                                            seg_fin = int(p_fin[0])*3600 + int(p_fin[1])*60 + float(p_fin[2]) if len(p_fin) == 3 else 0
+                                            if seg_fin > dur_obj:
+                                                partes_d[2] = ts_tope
+                                                ln = ",".join(partes_d)
+                                    lineas_limpias.append(ln)
+                                with open(s_path, "w", encoding="utf-8") as fs:
+                                    fs.writelines(lineas_limpias)
+                                idx_in = len(sub_files) + 1
+                                cmd_final.extend(["-i", s_path])
+                                map_args.extend(["-map", str(idx_in)])
+                                lang_s = s_info.get("tags", {}).get("language", "")
+                                if lang_s:
+                                    meta_args.extend([f"-metadata:s:s:{len(sub_files)}", f"language={lang_s}"])
+                                sub_files.append(s_path)
+                            except Exception:
+                                pass
+
+                cmd_final.extend(map_args + ["-c", "copy"] + meta_args + [tmp_out])
+                r3 = subprocess.run(cmd_final, capture_output=True, text=True, timeout=180, creationflags=subprocess_flags())
+
+                if os.path.exists(tmp_mp4):
+                    os.remove(tmp_mp4)
+                for sf in sub_files:
+                    if os.path.exists(sf):
+                        os.remove(sf)
+
+                if r3.returncode == 0 and os.path.exists(tmp_out) and os.path.getsize(tmp_out) > 1024:
+                    destino_mkv = os.path.splitext(ruta_video)[0] + ".mkv"
+                    os.remove(ruta_video)
+                    os.rename(tmp_out, destino_mkv)
+                    reparados += 1
+                elif os.path.exists(tmp_out):
+                    os.remove(tmp_out)
+        finally:
+            ocultar_overlay(app)
+
+        app.actualizar_estado_ui(f"Reparacion profunda completada: {reparados}/{len(rutas)} archivo(s) reconstruidos.")
+        if reparados > 0:
+            app.root.after(0, lambda: messagebox.showinfo("Videos Reconstruidos", f"Se reconstruyeron {reparados} archivo(s) con sus marcas de tiempo y subtitulos saneados.\n\nPulsa 'Reanalizar Selec.' para verificarlos."))
     threading.Thread(target=_run, daemon=True).start()
