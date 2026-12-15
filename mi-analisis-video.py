@@ -155,6 +155,40 @@ class VideoAuditorApp:
             pass
         return saltos
 
+    def mostrar_overlay(self, titulo, subtitulo="Por favor espera..."):
+        def _show():
+            if hasattr(self, "overlay_frame") and self.overlay_frame.winfo_exists():
+                self.lbl_ov_titulo.config(text=titulo)
+                self.lbl_ov_sub.config(text=subtitulo)
+                return
+            self.overlay_frame = tk.Frame(self.root, bg="#2b2b2b", bd=2, relief=tk.RAISED, padx=24, pady=18)
+            self.overlay_frame.place(relx=0.5, rely=0.5, anchor="center")
+
+            self.lbl_ov_titulo = tk.Label(self.overlay_frame, text=titulo, bg="#2b2b2b", fg="#ffffff", font=("Segoe UI", 10, "bold"))
+            self.lbl_ov_titulo.pack(pady=(0, 4))
+
+            self.lbl_ov_sub = tk.Label(self.overlay_frame, text=subtitulo, bg="#2b2b2b", fg="#cccccc", font=("Segoe UI", 9))
+            self.lbl_ov_sub.pack(pady=(0, 10))
+
+            self.pb_overlay = ttk.Progressbar(self.overlay_frame, mode="indeterminate", length=340)
+            self.pb_overlay.pack()
+            self.pb_overlay.start(12)
+            self.overlay_frame.lift()
+        self.root.after(0, _show)
+
+    def actualizar_overlay(self, subtitulo):
+        def _upd():
+            if hasattr(self, "overlay_frame") and self.overlay_frame.winfo_exists():
+                self.lbl_ov_sub.config(text=subtitulo)
+        self.root.after(0, _upd)
+
+    def ocultar_overlay(self):
+        def _hide():
+            if hasattr(self, "overlay_frame") and self.overlay_frame.winfo_exists():
+                self.pb_overlay.stop()
+                self.overlay_frame.destroy()
+        self.root.after(0, _hide)
+
     def init_db(self):
         with sqlite3.connect(DB_FILE) as conn:
             conn.execute("""
@@ -409,7 +443,7 @@ class VideoAuditorApp:
             ruta = os.path.normpath(self.rutas_reales_tree.get(iid, self.tree.item(iid, "values")[1]))
             items_a_revisar.append((iid, ruta))
 
-        self.var_estado.set(f"🔄 Reanalizando {len(items_a_revisar)} archivo(s) seleccionado(s)...")
+        self.mostrar_overlay("🔄 Reanalizando archivos seleccionados", f"Procesando {len(items_a_revisar)} archivo(s)...")
         threading.Thread(target=self._hilo_reanalizar, args=(items_a_revisar,), daemon=True).start()
 
     def _hilo_reanalizar(self, items_a_revisar):
@@ -441,7 +475,7 @@ class VideoAuditorApp:
             else:
                 self.root.after(0, lambda i=iid, e=estado, r=self.censurar_ruta(ruta), d=detalle: self.tree.item(i, values=(e, r, d)))
 
-        self.actualizar_estado_ui(f"🔄 Reanálisis completado: {reparados}/{len(items_a_revisar)} reparados o eliminados de la lista.")
+        self.ocultar_overlay(); self.actualizar_estado_ui(f"🔄 Reanálisis completado: {reparados}/{len(items_a_revisar)} reparados o eliminados de la lista.")
 
     def _obtener_duracion_stream(self, stream):
         if "duration" in stream:
@@ -474,9 +508,7 @@ class VideoAuditorApp:
         self.iniciar_recortar_video(rutas)
 
     def iniciar_recortar_video(self, rutas):
-        self.var_estado.set(f"✂️ Analizando duraciones para recortar {len(rutas)} archivo(s)...")
-        self.progress.config(mode="indeterminate")
-        self.progress.start(15)
+        self.mostrar_overlay("✂️ Recortando vídeo sobrante", f"Analizando {len(rutas)} archivo(s)...")
         threading.Thread(target=self._hilo_recortar_video, args=(rutas,), daemon=True).start()
 
     def _hilo_recortar_video(self, rutas):
@@ -531,7 +563,7 @@ class VideoAuditorApp:
                 carpeta = os.path.dirname(ruta_video)
                 temp_out = os.path.join(carpeta, f"TEMP_REC_{nombre}")
 
-                self.actualizar_estado_ui(f"✂️ Recortando {nombre} a {int(fin_audio//60)}:{int(fin_audio%60):02d}...")
+                self.actualizar_overlay(f"Recortando {nombre} a {int(fin_audio//60)}:{int(fin_audio%60):02d}...")
                 cmd = [
                     "ffmpeg", "-y", "-v", "error",
                     "-i", ruta_video,
@@ -554,10 +586,7 @@ class VideoAuditorApp:
         except Exception as ex:
             self.root.after(0, lambda e=str(ex): messagebox.showerror("Error inesperado", e))
         finally:
-            def _fin_barra():
-                self.progress.stop()
-                self.progress.config(mode="determinate", value=0)
-            self.root.after(0, _fin_barra)
+            self.ocultar_overlay()
 
         self.actualizar_estado_ui(f"✅ Recorte finalizado: {recortados}/{len(rutas)} archivo(s) ajustados.")
         if recortados > 0:
@@ -572,7 +601,7 @@ class VideoAuditorApp:
             self.iniciar_pegar_audio(ruta)
 
     def iniciar_pegar_audio(self, ruta_video):
-        self.var_estado.set(f"🩹 Analizando pistas para pegar audio en: {os.path.basename(ruta_video)}...")
+        self.mostrar_overlay("🩹 Pegando pista de audio", f"Analizando pistas en {os.path.basename(ruta_video)}...")
         threading.Thread(target=self._hilo_pegar_audio, args=(ruta_video,), daemon=True).start()
 
     def _hilo_pegar_audio(self, ruta_video):
@@ -587,7 +616,7 @@ class VideoAuditorApp:
 
             if len(audios) < 2:
                 self.root.after(0, lambda: messagebox.showwarning("No compatible", "Este vídeo necesita al menos 2 pistas de audio para rellenar el tramo faltante."))
-                self.actualizar_estado_ui("Listo.")
+                self.ocultar_overlay(); self.actualizar_estado_ui("Listo.")
                 return
 
             dur_a1 = self._obtener_duracion_stream(audios[0])
@@ -599,7 +628,7 @@ class VideoAuditorApp:
                 pista_corta, pista_fuente, dur_corta = 1, 0, dur_a2
             else:
                 self.root.after(0, lambda: messagebox.showinfo("Audio completo", "Ambas pistas de audio cubren ya prácticamente todo el episodio."))
-                self.actualizar_estado_ui("Listo.")
+                self.ocultar_overlay(); self.actualizar_estado_ui("Listo.")
                 return
 
             punto_corte = max(0.0, dur_corta - 1.0)
@@ -610,7 +639,7 @@ class VideoAuditorApp:
             base, _ = os.path.splitext(ruta_video)
             salida = f"{base}_audio_reparado.mkv"
 
-            self.actualizar_estado_ui(f"🩹 Rellenando Pista {pista_corta + 1} con Pista {pista_fuente + 1} desde {int(punto_corte//60)}:{int(punto_corte%60):02d}...")
+            self.actualizar_overlay(f"Uniendo Pista {pista_corta + 1} + Pista {pista_fuente + 1} desde {int(punto_corte//60)}:{int(punto_corte%60):02d}...")
 
             filtro = (
                 f"[0:a:{pista_corta}]atrim=0:{punto_corte},asetpts=PTS-STARTPTS,aresample={sr}:async=1,aformat=channel_layouts={layout}[a1];"
@@ -637,14 +666,14 @@ class VideoAuditorApp:
 
             res_ff = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, creationflags=self._subprocess_flags())
             if res_ff.returncode == 0 and os.path.exists(salida):
-                self.actualizar_estado_ui(f"✅ Audio pegado correctamente: {os.path.basename(salida)}")
+                self.ocultar_overlay(); self.actualizar_estado_ui(f"✅ Audio pegado correctamente: {os.path.basename(salida)}")
                 self.root.after(0, lambda s=salida: messagebox.showinfo("Audio Reparado", f"Se ha creado el archivo con el audio completo:\n\n{self.censurar_ruta(s)}"))
             else:
                 err = res_ff.stderr.strip()[:300]
-                self.actualizar_estado_ui("❌ Error al pegar audio.")
+                self.ocultar_overlay(); self.actualizar_estado_ui("❌ Error al pegar audio.")
                 self.root.after(0, lambda e=err: messagebox.showerror("Error FFmpeg", f"No se pudo unir el audio:\n{e}"))
         except Exception as ex:
-            self.actualizar_estado_ui("❌ Error inesperado al pegar audio.")
+            self.ocultar_overlay(); self.actualizar_estado_ui("❌ Error inesperado al pegar audio.")
             self.root.after(0, lambda e=str(ex): messagebox.showerror("Error", e))
 
     def analisis_profundo_seleccionado(self):
@@ -1245,8 +1274,9 @@ class VideoAuditorApp:
         problemas = []
         if not tiene_video:
             problemas.append("Sin pista de vídeo")
-                # Comprobar si alguna pista de audio es más corta que el vídeo (ej. audio de 36m en vídeo de 42m)
+                # Comprobar desfase real entre pistas de audio y vídeo (distinguiendo vídeo truncado al final)
         if duracion > 15 and tiene_audio and Path(ruta_video).suffix.lower() != ".avi":
+            audios_info = []
             for idx_s, s in enumerate(streams):
                 if s.get("codec_type") == "audio":
                     dur_a = 0.0
@@ -1263,9 +1293,27 @@ class VideoAuditorApp:
                                 dur_a = int(partes[0])*3600 + int(partes[1])*60 + float(partes[2])
                             except Exception:
                                 pass
-                    if dur_a > 0 and (duracion - dur_a) > 120:
-                        lang = s.get("tags", {}).get("language", f"#{idx_s}").upper()
-                        problemas.append(f"Audio [{lang}] incompleto ({int(dur_a//60)}:{int(dur_a%60):02d} vs vídeo {int(duracion//60)}:{int(duracion%60):02d})")
+                    lang = s.get("tags", {}).get("language", f"#{idx_s}").upper()
+                    audios_info.append((lang, dur_a))
+
+            durs_validas = [d for _, d in audios_info if d > 0]
+            if durs_validas:
+                max_audio = max(durs_validas)
+                # Si TODAS las pistas de audio terminan mucho antes que el vídeo, comprobar si el vídeo está truncado/corrupto al final
+                if (duracion - max_audio) > 120:
+                    cmd_fin = ["ffmpeg", "-v", "error", "-ss", str(max_audio + 5), "-i", ruta_video, "-t", "2", "-f", "null", "-"]
+                    res_fin = subprocess.run(cmd_fin, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, creationflags=self._subprocess_flags())
+                    if res_fin.returncode != 0 or (res_fin.stderr or "").strip() or "frame=    0" in (res_fin.stderr or ""):
+                        problemas.append(f"Vídeo truncado/corrupto al final (corte en {int(max_audio//60)}:{int(max_audio%60):02d} vs cabecera {int(duracion//60)}:{int(duracion%60):02d})")
+                    else:
+                        for lang, dur_a in audios_info:
+                            if dur_a > 0 and (duracion - dur_a) > 120:
+                                problemas.append(f"Audio [{lang}] incompleto ({int(dur_a//60)}:{int(dur_a%60):02d} vs vídeo {int(duracion//60)}:{int(duracion%60):02d})")
+                else:
+                    # Al menos una pista llega al final; reportar si otra pista concreta es más corta
+                    for lang, dur_a in audios_info:
+                        if dur_a > 0 and (duracion - dur_a) > 120:
+                            problemas.append(f"Audio [{lang}] incompleto ({int(dur_a//60)}:{int(dur_a%60):02d} vs vídeo {int(duracion//60)}:{int(duracion%60):02d})")
 
         if not tiene_audio:
             problemas.append("Sin pista de audio")
