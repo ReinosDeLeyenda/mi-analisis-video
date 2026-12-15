@@ -19,20 +19,23 @@ def mostrar_overlay(app, titulo, subtitulo="Por favor espera..."):
         app.pb_overlay.pack()
         app.pb_overlay.start(12)
         app.overlay_frame.lift()
-    app.root.after(0, _show)
+    try: app.root.after(0, _show)
+    except RuntimeError: pass
 
 def actualizar_overlay(app, subtitulo):
     def _upd():
         if hasattr(app, "overlay_frame") and app.overlay_frame.winfo_exists():
             app.lbl_ov_sub.config(text=subtitulo)
-    app.root.after(0, _upd)
+    try: app.root.after(0, _upd)
+    except RuntimeError: pass
 
 def ocultar_overlay(app):
     def _hide():
         if hasattr(app, "overlay_frame") and app.overlay_frame.winfo_exists():
             app.pb_overlay.stop()
             app.overlay_frame.destroy()
-    app.root.after(0, _hide)
+    try: app.root.after(0, _hide)
+    except RuntimeError: pass
 
 def recargar_tabla(app):
     for item in app.tree.get_children():
