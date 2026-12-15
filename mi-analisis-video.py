@@ -316,6 +316,7 @@ class VideoAuditorApp:
         self.menu_tabla.add_command(label="▶ Reproducir vídeo", command=lambda: self.abrir_video_seleccionado(None))
         self.menu_tabla.add_separator()
         self.menu_tabla.add_command(label="📊 Ver gráfica de ondas", command=self.ver_ondas_seleccionado)
+        self.menu_tabla.add_command(label="🔍 Análisis profundo (diagnóstico completo)", command=self.analisis_profundo_seleccionado)
         self.menu_tabla.add_command(label="🩹 Pegar audio (rellenar pista incompleta)", command=self.pegar_audio_seleccionado)
         self.menu_tabla.add_command(label="✂️ Recortar vídeo sobrante (ajustar al audio)", command=self.recortar_video_seleccionado)
         self.menu_tabla.add_separator()
@@ -460,23 +461,29 @@ class VideoAuditorApp:
     def recortar_video_seleccionado(self):
         seleccion = self.tree.selection()
         if not seleccion:
+            messagebox.showinfo("Sin selección", "Selecciona primero un vídeo de la tabla para recortarlo.")
             return
         rutas = []
         for iid in seleccion:
             r = os.path.normpath(self.rutas_reales_tree.get(iid, self.tree.item(iid, "values")[1]))
             if os.path.exists(r):
                 rutas.append(r)
-        if rutas:
-            self.iniciar_recortar_video(rutas)
+        if not rutas:
+            messagebox.showwarning("Archivo no encontrado", "El archivo seleccionado no existe en el disco.")
+            return
+        self.iniciar_recortar_video(rutas)
 
     def iniciar_recortar_video(self, rutas):
-        self.var_estado.set(f"✂️ Recortando vídeo sobrante en {len(rutas)} archivo(s)...")
+        self.var_estado.set(f"✂️ Analizando duraciones para recortar {len(rutas)} archivo(s)...")
+        self.progress.config(mode="indeterminate")
+        self.progress.start(15)
         threading.Thread(target=self._hilo_recortar_video, args=(rutas,), daemon=True).start()
 
     def _hilo_recortar_video(self, rutas):
         recortados = 0
-        for ruta_video in rutas:
-            try:
+        try:
+            for ruta_video in rutas:
+                nombre = os.path.basename(ruta_video)
                 res = subprocess.run(
                     ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,duration:stream_tags=DURATION", "-of", "json", ruta_video],
                     capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, creationflags=self._subprocess_flags()
@@ -487,13 +494,15 @@ class VideoAuditorApp:
                 durs_a = [self._obtener_duracion_stream(a) for a in audios if self._obtener_duracion_stream(a) > 0]
 
                 if not durs_a or dur_vid <= 0:
+                    if len(rutas) == 1:
+                        self.root.after(0, lambda: messagebox.showwarning("No se puede recortar", "Razón: No se pudo leer la duración exacta del vídeo o de sus pistas de audio."))
                     continue
 
                 fin_audio = max(durs_a)
                 min_audio = min(durs_a)
+
                 if (dur_vid - fin_audio) <= 5:
                     if (dur_vid - min_audio) > 5 and len(rutas) == 1:
-                        # Preguntar al usuario si desea recortar igualmente a la duración de la pista corta
                         respuesta = [False]
                         evento_resp = threading.Event()
                         m_corta, s_corta = divmod(int(min_audio), 60)
@@ -501,7 +510,7 @@ class VideoAuditorApp:
                         def _preguntar():
                             respuesta[0] = messagebox.askyesno(
                                 "Pista secundaria completa detectada",
-                                f"Razón: Una de las pistas de audio dura lo mismo que el vídeo ({m_vid}:{s_vid:02d}), mientras que la otra acaba en {m_corta}:{s_corta:02d}.\n\n"
+                                f"Razón: Una pista de audio dura lo mismo que el vídeo ({m_vid}:{s_vid:02d}), mientras que la otra acaba en {m_corta}:{s_corta:02d}.\n\n"
                                 f"Si el tramo final es metraje sobrante de otra serie, ¿quieres recortar el vídeo y todas las pistas igualmente a {m_corta}:{s_corta:02d}?"
                             )
                             evento_resp.set()
@@ -520,7 +529,6 @@ class VideoAuditorApp:
                         continue
 
                 carpeta = os.path.dirname(ruta_video)
-                nombre = os.path.basename(ruta_video)
                 temp_out = os.path.join(carpeta, f"TEMP_REC_{nombre}")
 
                 self.actualizar_estado_ui(f"✂️ Recortando {nombre} a {int(fin_audio//60)}:{int(fin_audio%60):02d}...")
@@ -537,14 +545,23 @@ class VideoAuditorApp:
                     os.remove(ruta_video)
                     os.rename(temp_out, ruta_video)
                     recortados += 1
-                elif os.path.exists(temp_out):
-                    os.remove(temp_out)
-            except Exception:
-                pass
+                else:
+                    err_ff = (res_ff.stderr or "Error desconocido").strip()[:250]
+                    if os.path.exists(temp_out):
+                        os.remove(temp_out)
+                    if len(rutas) == 1:
+                        self.root.after(0, lambda e=err_ff: messagebox.showerror("Error al recortar", f"FFmpeg no pudo recortar el archivo:\n{e}"))
+        except Exception as ex:
+            self.root.after(0, lambda e=str(ex): messagebox.showerror("Error inesperado", e))
+        finally:
+            def _fin_barra():
+                self.progress.stop()
+                self.progress.config(mode="determinate", value=0)
+            self.root.after(0, _fin_barra)
 
-        self.actualizar_estado_ui(f"✅ Recorte finalizado: {recortados}/{len(rutas)} archivo(s) ajustados. Pulsa 'Reanalizar Selec.' para verificar.")
+        self.actualizar_estado_ui(f"✅ Recorte finalizado: {recortados}/{len(rutas)} archivo(s) ajustados.")
         if recortados > 0:
-            self.root.after(0, lambda: messagebox.showinfo("Vídeo Recortado", f"Se recortó el vídeo sobrante en {recortados} archivo(s) sin pérdida de calidad.\n\nSelecciona las filas y pulsa '🔄 Reanalizar Selec.' para limpiarlos de la lista."))
+            self.root.after(0, lambda: messagebox.showinfo("Vídeo Recortado", f"Se recortó el vídeo sobrante en {recortados} archivo(s) sin pérdida de calidad.\n\nPulsa '🔄 Reanalizar Selec.' para limpiarlos de la lista."))
 
     def pegar_audio_seleccionado(self):
         item = self.tree.selection()
@@ -629,6 +646,113 @@ class VideoAuditorApp:
         except Exception as ex:
             self.actualizar_estado_ui("❌ Error inesperado al pegar audio.")
             self.root.after(0, lambda e=str(ex): messagebox.showerror("Error", e))
+
+    def analisis_profundo_seleccionado(self):
+        item = self.tree.selection()
+        if not item:
+            return
+        ruta = os.path.normpath(self.rutas_reales_tree.get(item[0], self.tree.item(item[0], "values")[1]))
+        if not os.path.exists(ruta):
+            messagebox.showwarning("No encontrado", "El archivo no existe en esa ruta.")
+            return
+
+        win = tk.Toplevel(self.root)
+        win.title(f"🔍 Análisis Profundo - {os.path.basename(ruta)}")
+        win.geometry("820x520")
+
+        top_f = ttk.Frame(win, padding="8")
+        top_f.pack(fill=tk.X)
+        ttk.Label(top_f, text=f"Archivo: {self.censurar_ruta(ruta)}", font=("Segoe UI", 9, "bold")).pack(side=tk.LEFT)
+
+        pb = ttk.Progressbar(win, mode="indeterminate")
+        pb.pack(fill=tk.X, padx=8, pady=(0, 6))
+        pb.start(15)
+
+        txt_frame = ttk.Frame(win, padding="8")
+        txt_frame.pack(fill=tk.BOTH, expand=True)
+
+        txt = tk.Text(txt_frame, wrap=tk.WORD, font=("Consolas", 9))
+        scroll = ttk.Scrollbar(txt_frame, orient=tk.VERTICAL, command=txt.yview)
+        txt.configure(yscrollcommand=scroll.set)
+        txt.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scroll.pack(side=tk.RIGHT, fill=tk.Y)
+
+        txt.insert(tk.END, "Ejecutando decodificación completa de principio a fin (100%) con FFmpeg...\nPor favor espera unos segundos...\n\n")
+
+        btn_f = ttk.Frame(win, padding="8")
+        btn_f.pack(fill=tk.X)
+        ttk.Button(btn_f, text="📋 Copiar informe", command=lambda: (self.root.clipboard_clear(), self.root.clipboard_append(txt.get("1.0", tk.END)))).pack(side=tk.RIGHT)
+
+        def _worker():
+            import re
+            # 1. Información detallada de pistas con ffprobe
+            cmd_p = ["ffprobe", "-v", "error", "-show_entries", "format=format_name,duration,bit_rate:stream=index,codec_type,codec_name,width,height,r_frame_rate,channels,sample_rate:stream_tags=language,title,DURATION", "-of", "json", ruta]
+            res_p = subprocess.run(cmd_p, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, creationflags=self._subprocess_flags())
+            info_json = json.loads(res_p.stdout or "{}")
+
+            # 2. Escaneo completo 100% con marcas de tiempo cada segundo
+            cmd_f = ["ffmpeg", "-v", "warning", "-stats", "-stats_period", "0.5", "-i", ruta, "-f", "null", "-"]
+            res_f = subprocess.run(cmd_f, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600, creationflags=self._subprocess_flags())
+
+            ultimo_t = 0.0
+            eventos = []
+            for linea in (res_f.stderr or "").splitlines():
+                m_t = re.search(r"time=(\d+):(\d+):(\d+\.\d+)", linea)
+                if m_t:
+                    ultimo_t = int(m_t.group(1))*3600 + int(m_t.group(2))*60 + float(m_t.group(3))
+                elif linea.strip() and not linea.startswith("frame=") and not linea.startswith("size="):
+                    m_min, m_seg = divmod(int(ultimo_t), 60)
+                    eventos.append((ultimo_t, f"[{m_min:02d}:{m_seg:02d}] {linea.strip()}"))
+
+            # Construir informe legible
+            lineas_out = ["=== RESUMEN DEL DIAGNÓSTICO ==="]
+            fmt = info_json.get("format", {})
+            dur_tot = float(fmt.get("duration", 0))
+            lineas_out.append(f"Contenedor: {fmt.get('format_name', 'N/A')} | Duración: {int(dur_tot//60)}:{int(dur_tot%60):02d} | Bitrate: {int(int(fmt.get('bit_rate', 0))/1000)} kbps")
+
+            for s in info_json.get("streams", []):
+                idx = s.get("index")
+                ctype = s.get("codec_type", "").upper()
+                cname = s.get("codec_name", "")
+                tags = s.get("tags", {})
+                lang = tags.get("language", "")
+                if ctype == "VIDEO":
+                    lineas_out.append(f"  Stream #{idx} [VIDEO]: {cname} {s.get('width')}x{s.get('height')} @ {s.get('r_frame_rate')} fps")
+                elif ctype == "AUDIO":
+                    lineas_out.append(f"  Stream #{idx} [AUDIO {lang}]: {cname} ({s.get('channels')} ch, {s.get('sample_rate')} Hz) | Tag DURATION: {tags.get('DURATION', 'N/A')}")
+
+            lineas_out.append("")
+            if not eventos:
+                lineas_out.append("✅ RESULTADO: 0 errores ni advertencias en toda la decodificación de principio a fin. El archivo está 100% sano.")
+            else:
+                t_min = min(e[0] for e in eventos)
+                t_max = max(e[0] for e in eventos)
+                span = t_max - t_min
+                lineas_out.append(f"⚠️ TOTAL DE AVISOS DETECTADOS: {len(eventos)}")
+                lineas_out.append(f"⏱️ RANGO TEMPORAL AFECTADO: Desde {int(t_min//60):02d}:{int(t_min%60):02d} hasta {int(t_max//60):02d}:{int(t_max%60):02d} (duración del tramo: {span:.1f}s)")
+                if len(eventos) <= 5 and span <= 2.0:
+                    lineas_out.append("💡 DIAGNÓSTICO: Fallo puntual aislado (< 2 segundos). Suele ser un micro-artefacto imperceptible o de cabecera que no afecta al visionado.")
+                else:
+                    lineas_out.append("💡 DIAGNÓSTICO: Errores recurrentes o prolongados a lo largo del archivo. Revisa los minutos indicados abajo.")
+                lineas_out.append("\n=== DETALLE CRONOLÓGICO ===")
+                for _, txt_ev in eventos[:200]:
+                    lineas_out.append(txt_ev)
+                if len(eventos) > 200:
+                    lineas_out.append(f"... y {len(eventos) - 200} líneas más.")
+
+            reporte_final = "\n".join(lineas_out)
+
+            def _mostrar():
+                if not win.winfo_exists():
+                    return
+                pb.stop()
+                pb.pack_forget()
+                txt.delete("1.0", tk.END)
+                txt.insert(tk.END, reporte_final)
+
+            self.root.after(0, _mostrar)
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def ver_ondas_seleccionado(self):
         item = self.tree.selection()
