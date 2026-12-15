@@ -18,6 +18,7 @@ FALSOS_POSITIVOS = (
     "reference picture missing during reorder",
     "File ended prematurely",
     "Overread SPS by",
+    "[mjpeg",
     "Invalid NAL unit size (1296050668",
     "no keyframe",
     "Header missing",
