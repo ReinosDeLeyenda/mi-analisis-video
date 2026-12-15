@@ -177,7 +177,7 @@ def abrir_ventana_diagnostico(root, ruta):
             span = t_max - t_min
             lineas_out.append(f"⚠️ TOTAL DE AVISOS DETECTADOS: {len(eventos)}")
             lineas_out.append(f"⏱️ RANGO TEMPORAL AFECTADO: Desde {int(t_min//60):02d}:{int(t_min%60):02d} hasta {int(t_max//60):02d}:{int(t_max%60):02d} (duración del tramo: {span:.1f}s)")
-            if len(eventos) <= 10:
+            if span <= 2.0 or len(eventos) <= 10:
                 lineas_out.append("💡 DIAGNÓSTICO: Fallo puntual aislado (< 2 segundos). Suele ser un micro-artefacto imperceptible o de cabecera.")
             else:
                 lineas_out.append("💡 DIAGNÓSTICO: Errores recurrentes o prolongados a lo largo del archivo.")
