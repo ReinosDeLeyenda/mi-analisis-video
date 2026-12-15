@@ -917,7 +917,7 @@ class VideoAuditorApp:
                     problemas.append(f"[{pct}%] Timeout/Congelación en min {int(seg_inicio//60)}")
                     break
 
-        if paso_pct > 0 and tiene_video and not self.stop_event.is_set():
+        if paso_pct > 0 and tiene_video and Path(ruta_video).suffix.lower() != ".avi" and not self.stop_event.is_set():
             saltos = self.detectar_saltos_tiempo(ruta_video, umbral_seg=20.0)
             for t_ini, t_fin, diff in saltos[:3]:
                 m1, s1 = divmod(int(t_ini), 60)
