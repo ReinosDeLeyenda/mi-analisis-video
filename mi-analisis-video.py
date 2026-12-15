@@ -73,7 +73,7 @@ class VideoAuditorApp:
         self.var_hilos = tk.StringVar()
         ttk.Spinbox(f_par, from_=1, to=16, textvariable=self.var_hilos, width=5).grid(row=1, column=3, padx=4)
         self.var_ignorar_micro = tk.BooleanVar(value=True)
-        ttk.Checkbutton(f_par, text="Ignorar micro-errores audio", variable=self.var_ignorar_micro, command=lambda: (self.guardar_config_actual(), recargar_tabla(self))).grid(row=2, column=0, columnspan=4, padx=4, pady=4, sticky="w")
+        ttk.Checkbutton(f_par, text="Ignorar micro-errores imperceptibles (1 paquete/frame)", variable=self.var_ignorar_micro, command=lambda: (self.guardar_config_actual(), recargar_tabla(self))).grid(row=2, column=0, columnspan=4, padx=4, pady=4, sticky="w")
 
         f_prog = ttk.Frame(main)
         f_prog.pack(fill=tk.X, pady=(0, 8))
@@ -113,7 +113,7 @@ class VideoAuditorApp:
     def restaurar_estado_ui(self):
         self.rutas = list(self.config.get("rutas", []))
         for r in self.rutas: self.listbox_rutas.insert(tk.END, r)
-        self.var_porcentaje.set(str(self.config.get("porcentaje", 10)))
+        val_p = self.config.get("porcentaje", 10); self.var_porcentaje.set("Turbo" if str(val_p) in ("-1", "Turbo") else str(val_p))
         self.var_segundos.set(str(self.config.get("segundos", 2)))
         self.var_hwaccel.set(self.config.get("hwaccel", "auto"))
         self.var_hilos.set(str(self.config.get("hilos", 4)))
@@ -121,7 +121,7 @@ class VideoAuditorApp:
         recargar_tabla(self)
 
     def guardar_config_actual(self):
-        self.config.update({"rutas": self.rutas, "porcentaje": (-1 if self.var_porcentaje.get() == "Turbo" else int(self.var_porcentaje.get())), "segundos": int(self.var_segundos.get()), "hwaccel": self.var_hwaccel.get(), "hilos": int(self.var_hilos.get()), "ignorar_microerrores": bool(self.var_ignorar_micro.get())})
+        self.config.update({"rutas": self.rutas, "porcentaje": self.var_porcentaje.get(), "segundos": int(self.var_segundos.get()), "hwaccel": self.var_hwaccel.get(), "hilos": int(self.var_hilos.get()), "ignorar_microerrores": bool(self.var_ignorar_micro.get())})
         self.db.guardar_config(self.config)
 
     def agregar_ruta(self):
@@ -186,10 +186,13 @@ class VideoAuditorApp:
         self.root.after(0, lambda: self.progress.config(maximum=len(pend), value=0))
         pct, seg, hw, ign = (-1 if self.var_porcentaje.get() == "Turbo" else int(self.var_porcentaje.get())), int(self.var_segundos.get()), None if self.var_hwaccel.get() == "none" else self.var_hwaccel.get(), bool(self.var_ignorar_micro.get())
         comp, err = 0, 0
-        with concurrent.futures.ThreadPoolExecutor(max_workers=int(self.var_hilos.get())) as ex:
+        ex = concurrent.futures.ThreadPoolExecutor(max_workers=int(self.var_hilos.get()))
+        try:
             futs = {ex.submit(analizar_video_individual, r, t, pct, seg, hw, ign, self.stop_event): r for r, t in pend}
             for fut in concurrent.futures.as_completed(futs):
-                if self.stop_event.is_set(): break
+                if self.stop_event.is_set():
+                    ex.shutdown(wait=False, cancel_futures=True)
+                    break
                 res = fut.result()
                 if not res: continue
                 r_res, t_res, est, det = res
@@ -199,7 +202,10 @@ class VideoAuditorApp:
                     err += 1
                     self.root.after(0, lambda e=est, r=r_res, d=det: self.rutas_reales_tree.update({self.tree.insert("", 0, values=(e, censurar_ruta(r), d)): r}))
                 self.root.after(0, lambda c=comp, tot=len(pend), s=salt, er=err: (self.progress.config(value=c), self.var_estado.set(f"Analizando: {c}/{tot} (Saltados: {s}) | Fallos: {er}")))
-        self.root.after(0, lambda: (self.btn_iniciar.config(state=tk.NORMAL), self.btn_detener.config(state=tk.DISABLED), self.var_estado.set("Escaneo finalizado.")))
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
+        msg_fin = "Escaneo pausado." if self.stop_event.is_set() else "Escaneo finalizado."
+        self.root.after(0, lambda m=msg_fin: (self.btn_iniciar.config(state=tk.NORMAL), self.btn_detener.config(state=tk.DISABLED), self.var_estado.set(m)))
 
     def actualizar_estado_ui(self, txt): self.root.after(0, lambda: self.var_estado.set(txt))
     def mostrar_menu_contextual(self, ev):
