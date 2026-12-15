@@ -50,6 +50,7 @@ def lanzar_recorte_hilo(app, rutas):
     mostrar_overlay(app, "Recortando video sobrante", f"Analizando {len(rutas)} archivo(s)...")
     def _run():
         rec = 0
+        fallidos_profunda = list()
         try:
             for ruta_video in rutas:
                 nombre = os.path.basename(ruta_video)
@@ -82,17 +83,38 @@ def lanzar_recorte_hilo(app, rutas):
                         continue
                 temp_out = os.path.join(os.path.dirname(ruta_video), f"TEMP_REC_{nombre}")
                 actualizar_overlay(app, f"Recortando {nombre}...")
-                cmd = ["ffmpeg", "-y", "-v", "error", "-i", ruta_video, "-t", str(fin_audio), "-map", "0:v", "-map", "0:a", "-map", "0:s?", "-c", "copy", temp_out]
+                cmd = ["ffmpeg", "-y", "-v", "error", "-i", ruta_video, "-t", str(max(1.0, fin_audio - 0.5)), "-map", "0:v", "-map", "0:a", "-map", "0:s?", "-map_metadata", "-1", "-c", "copy", temp_out]
                 r_ff = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180, creationflags=subprocess_flags())
+
+                exito_corte = False
                 if r_ff.returncode == 0 and os.path.exists(temp_out) and os.path.getsize(temp_out) > 1024:
-                    os.remove(ruta_video)
-                    os.rename(temp_out, ruta_video)
-                    rec += 1
-                elif os.path.exists(temp_out):
-                    os.remove(temp_out)
+                    res_chk = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", temp_out], capture_output=True, text=True, timeout=15, creationflags=subprocess_flags())
+                    try:
+                        nueva_dur = float((res_chk.stdout or "0").strip())
+                    except ValueError:
+                        nueva_dur = dur_vid
+                    if nueva_dur > 0 and nueva_dur <= (fin_audio + 5):
+                        os.remove(ruta_video)
+                        os.rename(temp_out, ruta_video)
+                        rec += 1
+                        exito_corte = True
+
+                if not exito_corte:
+                    if os.path.exists(temp_out):
+                        os.remove(temp_out)
+                    fallidos_profunda.append(ruta_video)
         finally:
             ocultar_overlay(app)
         app.actualizar_estado_ui(f"Recorte finalizado: {rec}/{len(rutas)} archivo(s).")
+        if fallidos_profunda:
+            def _sugerir():
+                if messagebox.askyesno(
+                    "Recorte rápido insuficiente",
+                    f"En {len(fallidos_profunda)} archivo(s) la duración sigue siendo errónea debido a marcas de tiempo o subtítulos corruptos.\n\n"
+                    f"¿Quieres ejecutar ahora la Reparación Profunda (reconstrucción de flujo y subtítulos)?"
+                ):
+                    lanzar_reparacion_profunda_hilo(app, fallidos_profunda)
+            app.root.after(0, _sugerir)
     threading.Thread(target=_run, daemon=True).start()
 
 def lanzar_pegar_audio_hilo(app, ruta_video):
