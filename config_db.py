@@ -77,7 +77,8 @@ MICRO_ERRORES = (
     "dec:mp3float",
     "Error at MB:",
     "corrupt decoded frame",
-    "incomplete frame"
+    "incomplete frame",
+    "Truncating packet of size"
 )
 MICRO_ERRORES_AUDIO = MICRO_ERRORES
 

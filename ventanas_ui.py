@@ -13,7 +13,7 @@ def abrir_ventana_ondas(app, resultados_por_video, ancho_w):
         return
     win = tk.Toplevel(app.root)
     win.title("Gráfica de Ondas por Pista de Audio")
-    win.geometry("880x640")
+    win.geometry("1220x680")
 
     notebook = ttk.Notebook(win)
     notebook.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
@@ -148,7 +148,7 @@ def abrir_ventana_diagnostico(root, ruta):
             m_t = re.search(r"time=(\d+):(\d+):(\d+\.\d+)", linea)
             if m_t:
                 ultimo_t = int(m_t.group(1))*3600 + int(m_t.group(2))*60 + float(m_t.group(3))
-            elif linea.strip() and not linea.startswith("frame=") and not linea.startswith("size="):
+            elif linea.strip() and not linea.startswith("frame=") and not linea.startswith("size=") and "Discarding stream metadata" not in linea:
                 m_min, m_seg = divmod(int(ultimo_t), 60)
                 eventos.append((ultimo_t, f"[{m_min:02d}:{m_seg:02d}] {linea.strip()}"))
 

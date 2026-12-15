@@ -169,9 +169,20 @@ def analizar_video_individual(ruta_video, tamano, paso_pct, seg_muestra, hwaccel
                     res_ff = subprocess.run(cmd_cpu, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180 if (not es_turbo and paso_pct >= 100) else 45, creationflags=subprocess_flags())
 
                 lineas_reales = [l for l in (res_ff.stderr or "").splitlines() if l.strip() and not any(fp in l for fp in ignorados)]
+                if lineas_reales and inicio_seg > 10 and any(k in lineas_reales[0].lower() for k in ("top block unavailable", "gray chroma", "concealing", "error while decoding mb", "cabac")):
+                    cmd_recheck = ["ffmpeg", "-v", "error", "-i", ruta_video, "-ss", f"{max(0, inicio_seg - 5):.2f}", "-t", str(seg_muestra + 5), "-f", "null", "-"]
+                    res_rc = subprocess.run(cmd_recheck, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, creationflags=subprocess_flags())
+                    lineas_reales = [l for l in (res_rc.stderr or "").splitlines() if l.strip() and not any(fp in l for fp in ignorados)]
+
                 if lineas_reales:
                     err_linea = lineas_reales[0] if lineas_reales else "Error de decodificación FFmpeg"
-                    problemas.append(f"[{pct}% min {int(inicio_seg // 60)}] {err_linea[:300]}")
+                    etiqueta_extra = ""
+                    if pct == 98 and tiene_audio and duracion > 60:
+                        durs_a_chk = [obtener_duracion_stream(s) for s in streams if s.get("codec_type") == "audio" and obtener_duracion_stream(s) > 0]
+                        if durs_a_chk and 10 <= (duracion - min(durs_a_chk)) <= 480:
+                            fin_m, fin_s = divmod(int(min(durs_a_chk)), 60)
+                            etiqueta_extra = f" [Metraje sobrante tras fin audio en {fin_m}:{fin_s:02d} -> Recortable]"
+                    problemas.append(f"[{pct}% min {int(inicio_seg // 60)}]{etiqueta_extra} {err_linea[:260]}")
                     break
             except subprocess.TimeoutExpired:
                 problemas.append(f"[{pct}%] Timeout decodificando")
@@ -198,7 +209,7 @@ def analizar_video_individual(ruta_video, tamano, paso_pct, seg_muestra, hwaccel
 def preparar_datos_ondas(videos, ignorar_micro, cb_progreso=None):
     resultados_por_video = []
     temp_dir = tempfile.gettempdir()
-    ancho_w = 820
+    ancho_w = 1160
 
     for idx, vid in enumerate(videos):
         nombre = os.path.basename(vid)
