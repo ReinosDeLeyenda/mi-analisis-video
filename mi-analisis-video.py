@@ -275,6 +275,7 @@ class VideoAuditorApp:
         self.menu_tabla.add_command(label="▶ Reproducir vídeo", command=lambda: self.abrir_video_seleccionado(None))
         self.menu_tabla.add_separator()
         self.menu_tabla.add_command(label="📊 Ver gráfica de ondas", command=self.ver_ondas_seleccionado)
+        self.menu_tabla.add_command(label="🩹 Pegar audio (rellenar pista incompleta)", command=self.pegar_audio_seleccionado)
         self.menu_tabla.add_separator()
         self.menu_tabla.add_command(label="🔄 Reanalizar seleccionado", command=self.reanalizar_seleccionado)
         self.menu_tabla.add_command(label="🔧 Reparar índice (Remux MKV)", command=self.reparar_seleccionado)
@@ -380,6 +381,105 @@ class VideoAuditorApp:
                 self.root.after(0, lambda i=iid, e=estado, r=self.censurar_ruta(ruta), d=detalle: self.tree.item(i, values=(e, r, d)))
 
         self.actualizar_estado_ui(f"🔄 Reanálisis completado: {reparados}/{len(items_a_revisar)} reparados o eliminados de la lista.")
+
+    def _obtener_duracion_stream(self, stream):
+        if "duration" in stream:
+            try:
+                return float(stream["duration"])
+            except Exception:
+                pass
+        tag_d = stream.get("tags", {}).get("DURATION", "")
+        if ":" in tag_d:
+            try:
+                p = tag_d.split(":")
+                return int(p[0]) * 3600 + int(p[1]) * 60 + float(p[2])
+            except Exception:
+                pass
+        return 0.0
+
+    def pegar_audio_seleccionado(self):
+        item = self.tree.selection()
+        if not item:
+            return
+        ruta = os.path.normpath(self.rutas_reales_tree.get(item[0], self.tree.item(item[0], "values")[1]))
+        if os.path.exists(ruta):
+            self.iniciar_pegar_audio(ruta)
+
+    def iniciar_pegar_audio(self, ruta_video):
+        self.var_estado.set(f"🩹 Analizando pistas para pegar audio en: {os.path.basename(ruta_video)}...")
+        threading.Thread(target=self._hilo_pegar_audio, args=(ruta_video,), daemon=True).start()
+
+    def _hilo_pegar_audio(self, ruta_video):
+        try:
+            res = subprocess.run(
+                ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=index,codec_type,codec_name,sample_rate,channels,duration:stream_tags=DURATION,language,title", "-of", "json", ruta_video],
+                capture_output=True, text=True, timeout=20, creationflags=self._subprocess_flags()
+            )
+            datos = json.loads(res.stdout)
+            dur_total = float(datos.get("format", {}).get("duration", 0))
+            audios = [s for s in datos.get("streams", []) if s.get("codec_type") == "audio"]
+
+            if len(audios) < 2:
+                self.root.after(0, lambda: messagebox.showwarning("No compatible", "Este vídeo necesita al menos 2 pistas de audio para rellenar el tramo faltante."))
+                self.actualizar_estado_ui("Listo.")
+                return
+
+            dur_a1 = self._obtener_duracion_stream(audios[0])
+            dur_a2 = self._obtener_duracion_stream(audios[1])
+
+            if 0 < dur_a1 < (max(dur_total, dur_a2) - 3):
+                pista_corta, pista_fuente, dur_corta = 0, 1, dur_a1
+            elif 0 < dur_a2 < (max(dur_total, dur_a1) - 3):
+                pista_corta, pista_fuente, dur_corta = 1, 0, dur_a2
+            else:
+                self.root.after(0, lambda: messagebox.showinfo("Audio completo", "Ambas pistas de audio cubren ya prácticamente todo el episodio."))
+                self.actualizar_estado_ui("Listo.")
+                return
+
+            punto_corte = max(0.0, dur_corta - 1.0)
+            sr = audios[pista_corta].get("sample_rate", "48000")
+            canales = str(audios[pista_corta].get("channels", 2))
+            layout = "stereo" if canales == "2" else "5.1"
+
+            base, _ = os.path.splitext(ruta_video)
+            salida = f"{base}_audio_reparado.mkv"
+
+            self.actualizar_estado_ui(f"🩹 Rellenando Pista {pista_corta + 1} con Pista {pista_fuente + 1} desde {int(punto_corte//60)}:{int(punto_corte%60):02d}...")
+
+            filtro = (
+                f"[0:a:{pista_corta}]atrim=0:{punto_corte},asetpts=PTS-STARTPTS,aresample={sr}:async=1,aformat=channel_layouts={layout}[a1];"
+                f"[0:a:{pista_fuente}]atrim=start={punto_corte},asetpts=PTS-STARTPTS,aresample={sr}:async=1,aformat=channel_layouts={layout}[a2];"
+                f"[a1][a2]concat=n=2:v=0:a=1[aout]"
+            )
+
+            tags_corta = audios[pista_corta].get("tags", {})
+            lang_corta = tags_corta.get("language", "")
+            title_corta = tags_corta.get("title", "")
+
+            meta_args = []
+            if lang_corta:
+                meta_args.extend([f"-metadata:s:a:{pista_corta}", f"language={lang_corta}"])
+            if title_corta:
+                meta_args.extend([f"-metadata:s:a:{pista_corta}", f"title={title_corta}"])
+
+            if pista_corta == 0:
+                map_args = ["-map", "0:v:0", "-map", "[aout]", "-map", "0:a:1", "-map", "0:s?", "-c:v", "copy", "-c:a:0", "ac3", "-b:a:0", "384k", "-c:a:1", "copy", "-c:s", "copy", "-disposition:a:0", "default"] + meta_args
+            else:
+                map_args = ["-map", "0:v:0", "-map", "0:a:0", "-map", "[aout]", "-map", "0:s?", "-c:v", "copy", "-c:a:0", "copy", "-c:a:1", "ac3", "-b:a:1", "384k", "-c:s", "copy", "-disposition:a:0", "default"] + meta_args
+
+            cmd = ["ffmpeg", "-y", "-v", "error", "-i", ruta_video, "-filter_complex", filtro] + map_args + [salida]
+
+            res_ff = subprocess.run(cmd, capture_output=True, text=True, timeout=300, creationflags=self._subprocess_flags())
+            if res_ff.returncode == 0 and os.path.exists(salida):
+                self.actualizar_estado_ui(f"✅ Audio pegado correctamente: {os.path.basename(salida)}")
+                self.root.after(0, lambda s=salida: messagebox.showinfo("Audio Reparado", f"Se ha creado el archivo con el audio completo:\n\n{self.censurar_ruta(s)}"))
+            else:
+                err = res_ff.stderr.strip()[:300]
+                self.actualizar_estado_ui("❌ Error al pegar audio.")
+                self.root.after(0, lambda e=err: messagebox.showerror("Error FFmpeg", f"No se pudo unir el audio:\n{e}"))
+        except Exception as ex:
+            self.actualizar_estado_ui("❌ Error inesperado al pegar audio.")
+            self.root.after(0, lambda e=str(ex): messagebox.showerror("Error", e))
 
     def ver_ondas_seleccionado(self):
         item = self.tree.selection()
@@ -534,6 +634,22 @@ class VideoAuditorApp:
             if not pistas_audio:
                 ttk.Label(tab, text="⚠️ Este archivo no contiene pistas de audio.", foreground="red").pack(expand=True)
                 continue
+
+            if len(pistas_audio) >= 2:
+                dur_p1 = self._obtener_duracion_stream(pistas_audio[0])
+                dur_p2 = self._obtener_duracion_stream(pistas_audio[1])
+                if 0 < dur_p1 < (max(duracion_seg, dur_p2) - 3):
+                    ttk.Button(
+                        header_tab,
+                        text=f"🩹 Rellenar Pista 1 desde {int(dur_p1//60)}:{int(dur_p1%60):02d} con Pista 2",
+                        command=lambda v=vid: self.iniciar_pegar_audio(v)
+                    ).pack(side=tk.RIGHT, padx=4)
+                elif 0 < dur_p2 < (max(duracion_seg, dur_p1) - 3):
+                    ttk.Button(
+                        header_tab,
+                        text=f"🩹 Rellenar Pista 2 desde {int(dur_p2//60)}:{int(dur_p2%60):02d} con Pista 1",
+                        command=lambda v=vid: self.iniciar_pegar_audio(v)
+                    ).pack(side=tk.RIGHT, padx=4)
 
             alto_pista = max(130, min(260, int(440 / len(pistas_audio))))
             ancho_w = 820
@@ -826,7 +942,7 @@ class VideoAuditorApp:
 
         cmd_probe = [
             "ffprobe", "-v", "error",
-            "-show_entries", "format=duration:stream=codec_type,duration:stream_tags=DURATION,language",
+            "-show_entries", "format=duration:stream=codec_type,duration:stream_tags=DURATION,language,title",
             "-of", "json", ruta_video
         ]
         try:
