@@ -231,6 +231,9 @@ class VideoAuditorApp:
         r = self._ruta_sel()
         if r and os.path.exists(r): os.startfile(r)
 
+    def iniciar_recortar_video(self, rutas):
+        if rutas: lanzar_recorte_hilo(self, rutas)
+
     def iniciar_pegar_audio(self, ruta):
         if ruta and os.path.exists(ruta): lanzar_pegar_audio_hilo(self, ruta)
 
