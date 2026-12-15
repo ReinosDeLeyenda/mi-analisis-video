@@ -239,30 +239,31 @@ def preparar_datos_ondas(videos, ignorar_micro, cb_progreso=None):
 
             img_path = os.path.join(temp_dir, f"onda_bg_{idx}_a{a_idx}_{os.getpid()}.png")
             cmd_wave = [
-                "ffmpeg", "-y", "-v", "quiet", "-i", vid,
+                "ffmpeg", "-y", "-v", "error", "-stats", "-stats_period", "1",
+                "-i", vid,
                 "-filter_complex", f"[0:a:{a_idx}]aformat=channel_layouts=mono,showwavespic=s={ancho_render}x{alto_pista}:colors={color_onda}:scale=sqrt",
                 "-frames:v", "1", img_path
             ]
-            res = subprocess.run(cmd_wave, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=45, creationflags=subprocess_flags())
-
             tiempos_fallo = []
-            if res.returncode == 0 and os.path.exists(img_path) and duracion_seg > 0:
-                if cb_progreso:
-                    cb_progreso(f"Buscando cortes en Pista #{a_idx + 1} [{idioma}]...")
-                cmd_err = ["ffmpeg", "-v", "error", "-stats", "-stats_period", "1", "-i", vid, "-map", f"0:a:{a_idx}", "-f", "null", "-"]
-                res_err = subprocess.run(cmd_err, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, creationflags=subprocess_flags())
-                ultimo_t = 0.0
-                ignorados = FALSOS_POSITIVOS + (MICRO_ERRORES_AUDIO if ignorar_micro else ())
-                for linea in (res_err.stderr or "").splitlines():
-                    m_time = re.search(r"time=(\d+):(\d+):(\d+\.\d+)", linea)
-                    if m_time:
-                        ultimo_t = int(m_time.group(1))*3600 + int(m_time.group(2))*60 + float(m_time.group(3))
-                    elif linea.strip() and not any(fp in linea for fp in ignorados):
-                        tiempos_fallo.append(ultimo_t)
+            ok_wave = False
+            try:
+                res = subprocess.run(cmd_wave, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, creationflags=subprocess_flags())
+                ok_wave = (res.returncode == 0 and os.path.exists(img_path))
+                if ok_wave and duracion_seg > 0:
+                    ultimo_t = 0.0
+                    ignorados = FALSOS_POSITIVOS + (MICRO_ERRORES_AUDIO if ignorar_micro else ())
+                    for linea in (res.stderr or "").splitlines():
+                        m_time = re.search(r"time=(\d+):(\d+):(\d+\.\d+)", linea)
+                        if m_time:
+                            ultimo_t = int(m_time.group(1))*3600 + int(m_time.group(2))*60 + float(m_time.group(3))
+                        elif linea.strip() and not linea.startswith("frame=") and not linea.startswith("size=") and not any(fp in linea for fp in ignorados):
+                            tiempos_fallo.append(ultimo_t)
+            except Exception:
+                ok_wave = False
 
             pistas_render.append({
                 "a_idx": a_idx, "idioma": idioma, "codec": codec,
-                "img_path": img_path if (res.returncode == 0 and os.path.exists(img_path)) else None,
+                "img_path": img_path if (ok_wave) else None,
                 "alto_pista": alto_pista, "dur_pista": dur_pista, "es_corta": es_corta,
                 "tiempos_fallo": sorted(set(int(t) for t in tiempos_fallo))
             })
