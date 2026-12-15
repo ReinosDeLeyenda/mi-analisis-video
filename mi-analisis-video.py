@@ -21,6 +21,8 @@ EXTENSIONES = {".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm", ".m4v", 
 
 FALSOS_POSITIVOS = (
     "Missing reference picture",
+    "File ended prematurely",
+    "Overread SPS by",
     "reference picture missing during reorder",
     "reference picture missing during reorder",
     "no keyframe",
@@ -53,7 +55,9 @@ MICRO_ERRORES_AUDIO = (
     "unable to determine channel mode",
     "new bit allocation info must be present",
     "invalid coupling range",
-    "invalid coupling range"
+    "Decode error rate",
+    "invalid coupling range",
+    "Decode error rate"
 )
 
 class VideoAuditorApp:
@@ -316,6 +320,7 @@ class VideoAuditorApp:
         self.menu_tabla.add_command(label="✂️ Recortar vídeo sobrante (ajustar al audio)", command=self.recortar_video_seleccionado)
         self.menu_tabla.add_separator()
         self.menu_tabla.add_command(label="🔄 Reanalizar seleccionado", command=self.reanalizar_seleccionado)
+        self.menu_tabla.add_command(label="🙈 Ignorar archivo(s)", command=self.marcar_como_ok_seleccionado)
         self.menu_tabla.add_command(label="🔧 Reparar índice (Remux MKV)", command=self.reparar_seleccionado)
 
         scroll_y = ttk.Scrollbar(frame_tabla, orient=tk.VERTICAL, command=self.tree.yview)
@@ -374,6 +379,23 @@ class VideoAuditorApp:
                 self.root.after(0, lambda: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=_worker, daemon=True).start()
+
+    def marcar_como_ok_seleccionado(self):
+        seleccion = list(self.tree.selection())
+        if not seleccion:
+            return
+        marcados = 0
+        for iid in seleccion:
+            ruta = os.path.normpath(self.rutas_reales_tree.get(iid, self.tree.item(iid, "values")[1]))
+            try:
+                tam = os.path.getsize(ruta) if os.path.exists(ruta) else -1
+            except OSError:
+                tam = -1
+            self.guardar_resultado_db(ruta, tam, "IGNORADO", "Ignorado manualmente por el usuario")
+            self.rutas_reales_tree.pop(iid, None)
+            self.tree.delete(iid)
+            marcados += 1
+        self.var_estado.set(f"✅ {marcados} archivo(s) marcados como OK e ignorados para futuros escaneos.")
 
     def reanalizar_seleccionado(self):
         seleccion = self.tree.selection()
@@ -468,8 +490,34 @@ class VideoAuditorApp:
                     continue
 
                 fin_audio = max(durs_a)
+                min_audio = min(durs_a)
                 if (dur_vid - fin_audio) <= 5:
-                    continue
+                    if (dur_vid - min_audio) > 5 and len(rutas) == 1:
+                        # Preguntar al usuario si desea recortar igualmente a la duración de la pista corta
+                        respuesta = [False]
+                        evento_resp = threading.Event()
+                        m_corta, s_corta = divmod(int(min_audio), 60)
+                        m_vid, s_vid = divmod(int(dur_vid), 60)
+                        def _preguntar():
+                            respuesta[0] = messagebox.askyesno(
+                                "Pista secundaria completa detectada",
+                                f"Razón: Una de las pistas de audio dura lo mismo que el vídeo ({m_vid}:{s_vid:02d}), mientras que la otra acaba en {m_corta}:{s_corta:02d}.\n\n"
+                                f"Si el tramo final es metraje sobrante de otra serie, ¿quieres recortar el vídeo y todas las pistas igualmente a {m_corta}:{s_corta:02d}?"
+                            )
+                            evento_resp.set()
+                        self.root.after(0, _preguntar)
+                        evento_resp.wait()
+                        if respuesta[0]:
+                            fin_audio = min_audio
+                        else:
+                            continue
+                    else:
+                        if len(rutas) == 1:
+                            self.root.after(0, lambda: messagebox.showinfo(
+                                "No se puede recortar",
+                                "Razón: Todas las pistas de audio duran prácticamente lo mismo que el vídeo (no hay metraje mudo sobrante al final)."
+                            ))
+                        continue
 
                 carpeta = os.path.dirname(ruta_video)
                 nombre = os.path.basename(ruta_video)
@@ -616,7 +664,7 @@ class VideoAuditorApp:
         analizados = self.obtener_analizados_db()
         errores_previos = 0
         for ruta, (_, estado, detalle) in analizados.items():
-            if estado != "OK" and not (self.var_ignorar_micro.get() and any(m in detalle for m in MICRO_ERRORES_AUDIO)):
+            if estado not in ("OK", "IGNORADO") and not (self.var_ignorar_micro.get() and any(m in detalle for m in MICRO_ERRORES_AUDIO)):
                 iid = self.tree.insert("", tk.END, values=(estado, self.censurar_ruta(ruta), detalle)); self.rutas_reales_tree[iid] = ruta
                 errores_previos += 1
 
@@ -693,7 +741,7 @@ class VideoAuditorApp:
                 tam = -1
             ruta, tam, estado, detalle = self.analizar_video_individual(vid, tam, paso_pct, seg_muestra, hwaccel)
             self.guardar_resultado_db(ruta, tam, estado, detalle)
-            if estado != "OK" and not (self.var_ignorar_micro.get() and any(m in detalle for m in MICRO_ERRORES_AUDIO)):
+            if estado not in ("OK", "IGNORADO") and not (self.var_ignorar_micro.get() and any(m in detalle for m in MICRO_ERRORES_AUDIO)):
                 self.root.after(0, lambda e=estado, r=ruta, d=detalle: self._insertar_fila_tabla(e, r, d))
         self.root.after(0, lambda v=videos: self.mostrar_grafica_ondas(v))
 
@@ -872,7 +920,7 @@ class VideoAuditorApp:
         analizados = self.obtener_analizados_db()
         ignorar = self.var_ignorar_micro.get()
         for ruta, (_, estado, detalle) in analizados.items():
-            if estado != "OK":
+            if estado not in ("OK", "IGNORADO"):
                 if ignorar and any(m in detalle for m in MICRO_ERRORES_AUDIO):
                     continue
                 iid = self.tree.insert("", tk.END, values=(estado, self.censurar_ruta(ruta), detalle))
@@ -962,7 +1010,7 @@ class VideoAuditorApp:
                     tam = -1
                 ruta, tam, estado, detalle = self.analizar_video_individual(vid, tam, paso_pct, seg_muestra, hwaccel)
                 self.guardar_resultado_db(ruta, tam, estado, detalle)
-                if estado != "OK" and not (self.var_ignorar_micro.get() and any(m in detalle for m in MICRO_ERRORES_AUDIO)):
+                if estado not in ("OK", "IGNORADO") and not (self.var_ignorar_micro.get() and any(m in detalle for m in MICRO_ERRORES_AUDIO)):
                     self.root.after(0, lambda e=estado, r=ruta, d=detalle: self._insertar_fila_tabla(e, r, d))
             self.root.after(0, lambda v=prioritarios: self.mostrar_grafica_ondas(v))
             if solo_prioritarios and not self.rutas:
@@ -1035,7 +1083,7 @@ class VideoAuditorApp:
                 self.guardar_resultado_db(ruta, tam, estado, detalle)
 
                 procesados += 1
-                if estado != "OK" and not (self.var_ignorar_micro.get() and any(m in detalle for m in MICRO_ERRORES_AUDIO)):
+                if estado not in ("OK", "IGNORADO") and not (self.var_ignorar_micro.get() and any(m in detalle for m in MICRO_ERRORES_AUDIO)):
                     errores_nuevos += 1
                     self.root.after(0, lambda e=estado, r=ruta, d=detalle: self._insertar_fila_tabla(e, r, d))
 
