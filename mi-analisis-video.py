@@ -7,7 +7,7 @@ try:
 except ImportError:
     HAS_DND = False
 
-from config_db import EXTENSIONES, GestorPersistencia, censurar_ruta
+from config_db import EXTENSIONES, MICRO_ERRORES_AUDIO, GestorPersistencia, censurar_ruta
 from ffmpeg_setup import asegurar_ffmpeg_en_path, ffmpeg_disponible, verificar_o_descargar_ffmpeg
 from motor_ffmpeg import analizar_video_individual
 from ui_acciones import lanzar_ondas_hilo, lanzar_pegar_audio_hilo, lanzar_reanalisis_hilo, lanzar_recorte_hilo
@@ -194,6 +194,10 @@ class VideoAuditorApp:
             return
         self.root.after(0, lambda: self.progress.config(maximum=len(pend), value=0))
         pct, seg, hw, ign = (-1 if self.var_porcentaje.get() == "Turbo" else int(self.var_porcentaje.get())), int(self.var_segundos.get()), None if self.var_hwaccel.get() == "none" else self.var_hwaccel.get(), bool(self.var_ignorar_micro.get())
+        fallos_viejos = sum(1 for v in prev.values() if v[1] not in ("OK", "IGNORADO") and not (ign and any(m in v[2] for m in MICRO_ERRORES_AUDIO)))
+        ignorados_tot = sum(1 for v in prev.values() if v[1] == "IGNORADO")
+        analizados_base = len(prev)
+
         comp, err = 0, 0
         ex = concurrent.futures.ThreadPoolExecutor(max_workers=int(self.var_hilos.get()))
         try:
@@ -205,12 +209,20 @@ class VideoAuditorApp:
                 res = fut.result()
                 if not res: continue
                 r_res, t_res, est, det = res
+                if r_res in prev:
+                    if prev[r_res][1] == "IGNORADO": ignorados_tot = max(0, ignorados_tot - 1)
+                    elif prev[r_res][1] not in ("OK", "IGNORADO"): fallos_viejos = max(0, fallos_viejos - 1)
+                else:
+                    analizados_base += 1
+
                 self.db.guardar_resultado(r_res, t_res, est, det)
                 comp += 1
                 if est not in ("OK", "IGNORADO"):
                     err += 1
                     self.root.after(0, lambda e=est, r=r_res, d=det: self.rutas_reales_tree.update({self.tree.insert("", 0, values=(e, censurar_ruta(r), d)): r}))
-                self.root.after(0, lambda c=comp, tot=len(pend), s=salt, er=err: (self.progress.config(value=c), self.var_estado.set(f"Analizando: {c}/{tot} (Saltados: {s}) | Fallos: {er}")))
+
+                txt_estado = f"Analizando: {comp} / {len(pend)} (Analizados {analizados_base}) | Fallos nuevos {err} | Fallos viejos {fallos_viejos} | Ignorados {ignorados_tot}"
+                self.root.after(0, lambda c=comp, t=txt_estado: (self.progress.config(value=c), self.var_estado.set(t)))
         finally:
             ex.shutdown(wait=False, cancel_futures=True)
         msg_fin = "Escaneo pausado." if self.stop_event.is_set() else "Escaneo finalizado."
