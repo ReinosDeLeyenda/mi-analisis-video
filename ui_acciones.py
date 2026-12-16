@@ -47,6 +47,27 @@ def lanzar_reanalisis_hilo(app, items):
         app.actualizar_estado_ui(f"Reanalisis completado: {rep}/{len(items)} reparados.")
     threading.Thread(target=_run, daemon=True).start()
 
+def verificar_negro_desde(ruta_video, seg_corte, dur_total):
+    tramo = dur_total - seg_corte
+    if tramo < 5:
+        return True, ""
+    puntos = [seg_corte + tramo * 0.15, seg_corte + tramo * 0.50, seg_corte + tramo * 0.85]
+    negros, validos = 0, 0
+    for t_chk in puntos:
+        if t_chk >= dur_total - 1:
+            continue
+        cmd = ["ffmpeg", "-v", "info", "-ss", f"{t_chk:.2f}", "-i", ruta_video, "-frames:v", "1", "-vf", "blackframe=amount=98:threshold=32", "-f", "null", "-"]
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=12, creationflags=subprocess_flags())
+            validos += 1
+            if "pblack:" in (res.stderr or ""):
+                negros += 1
+        except Exception:
+            pass
+    m_c, s_c = divmod(int(seg_corte), 60)
+    if validos > 0 and negros == validos:
+        return True, f"\n\n✅ A partir de {m_c}:{s_c:02d} todo está en negro."
+    return False, f"\n\n🛑 ¡PELIGRO! Después de {m_c}:{s_c:02d} HAY IMAGEN ACTIVA (no está en negro).\nSi recortas perderás contenido del episodio (usa 'Pegar audio' si tienes otra pista completa)."
 def lanzar_recorte_hilo(app, rutas):
     mostrar_overlay(app, "Recortando video sobrante", f"Analizando {len(rutas)} archivo(s)...")
     def _run():
@@ -63,18 +84,35 @@ def lanzar_recorte_hilo(app, rutas):
                 if not durs_a or dur_vid <= 0:
                     continue
                 fin_audio, min_audio = max(durs_a), min(durs_a)
-                if (dur_vid - fin_audio) <= 5:
+                def _preguntar_corte(titulo, texto):
+                    resp = [False]
+                    ev = threading.Event()
+                    def _ask():
+                        resp[0] = messagebox.askyesno(titulo, texto)
+                        ev.set()
+                    app.root.after(0, _ask)
+                    ev.wait()
+                    return resp[0]
+
+                if (dur_vid - fin_audio) > 5:
+                    actualizar_overlay(app, f"Comprobando imagen post-audio en {nombre}...")
+                    es_negro, msg_vis = verificar_negro_desde(ruta_video, fin_audio, dur_vid)
+                    if not es_negro:
+                        mc, sc = divmod(int(fin_audio), 60)
+                        mv, sv = divmod(int(dur_vid), 60)
+                        if not _preguntar_corte(
+                            "🛑 NO RECORTAR - IMAGEN ACTIVA",
+                            f"El audio de '{nombre}' acaba en {mc}:{sc:02d} pero el vídeo dura {mv}:{sv:02d}.{msg_vis}\n\n¿Aun así quieres destruir el tramo final recortando?"
+                        ):
+                            continue
+                elif (dur_vid - fin_audio) <= 5:
                     if (dur_vid - min_audio) > 5 and len(rutas) == 1:
-                        resp = [False]
-                        ev = threading.Event()
+                        actualizar_overlay(app, f"Comprobando imagen post-audio en {nombre}...")
+                        es_negro, msg_vis = verificar_negro_desde(ruta_video, min_audio, dur_vid)
                         mc, sc = divmod(int(min_audio), 60)
                         mv, sv = divmod(int(dur_vid), 60)
-                        def _ask():
-                            resp[0] = messagebox.askyesno("Pista completa detectada", f"Una pista dura {mv}:{sv:02d} y la otra {mc}:{sc:02d}. Recortar todo a {mc}:{sc:02d}?")
-                            ev.set()
-                        app.root.after(0, _ask)
-                        ev.wait()
-                        if resp[0]:
+                        titulo_dlg = "Pista completa detectada" if es_negro else "🛑 NO RECORTAR - IMAGEN ACTIVA"
+                        if _preguntar_corte(titulo_dlg, f"Una pista dura {mv}:{sv:02d} y la otra {mc}:{sc:02d}. ¿Recortar todo a {mc}:{sc:02d}?{msg_vis}"):
                             fin_audio = min_audio
                         else:
                             continue
@@ -82,6 +120,7 @@ def lanzar_recorte_hilo(app, rutas):
                         if len(rutas) == 1:
                             app.root.after(0, lambda: messagebox.showinfo("Aviso", "Todas las pistas duran igual que el video."))
                         continue
+
                 temp_out = os.path.join(os.path.dirname(ruta_video), f"TEMP_REC_{nombre}")
                 actualizar_overlay(app, f"Recortando {nombre}...")
                 cmd = ["ffmpeg", "-y", "-v", "error", "-i", ruta_video, "-t", str(max(1.0, fin_audio - 0.5)), "-map", "0:v", "-map", "0:a", "-map", "0:s?", "-map_metadata", "-1", "-c", "copy", temp_out]

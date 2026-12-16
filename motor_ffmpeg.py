@@ -4,7 +4,7 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
-from config_db import FALSOS_POSITIVOS, MICRO_ERRORES_AUDIO
+from config_db import FALSOS_POSITIVOS, MICRO_ERRORES_AUDIO, fmt_hms
 
 def subprocess_flags():
     return subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
@@ -90,6 +90,32 @@ def obtener_duracion_real_frames(ruta_video, r_frame_rate):
     except Exception:
         pass
     return 0.0, 0
+def analizar_contenido_post_audio(ruta_video, punto_corte, duracion_total):
+    tramo = duracion_total - punto_corte
+    if tramo < 15:
+        return ""
+    puntos = [punto_corte + tramo * 0.25, punto_corte + tramo * 0.65]
+    negros = 0
+    validos = 0
+    for t_chk in puntos:
+        if t_chk >= duracion_total - 2:
+            continue
+        cmd = [
+            "ffmpeg", "-v", "info", "-ss", f"{t_chk:.2f}", "-i", ruta_video,
+            "-frames:v", "1", "-vf", "blackframe=amount=98:threshold=32", "-f", "null", "-"
+        ]
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15, creationflags=subprocess_flags())
+            validos += 1
+            if "pblack:" in (res.stderr or ""):
+                negros += 1
+        except Exception:
+            pass
+    if validos == 0:
+        return ""
+    if negros == validos:
+        return " | Post-audio: Pantalla en negro (Recortable)"
+    return " | Post-audio: Imagen activa (Posible otro programa o pista cortada)"
 def analizar_video_individual(ruta_video, tamano, paso_pct, seg_muestra, hwaccel, ignorar_micro, stop_event):
     if tamano == 0:
         return ruta_video, tamano, "CORRUPTO_VACIO", "Archivo de 0 bytes"
@@ -144,11 +170,11 @@ def analizar_video_individual(ruta_video, tamano, paso_pct, seg_muestra, hwaccel
                 else:
                     for lang, dur_a in audios_info:
                         if dur_a > 0 and (duracion - dur_a) > 120:
-                            pct_f = ((duracion - dur_a) / duracion) * 100.0; problemas.append(f"Audio [{lang}] incompleto (-{pct_f:.1f}%, {int(dur_a//60)}:{int(dur_a%60):02d} vs vídeo {int(duracion//60)}:{int(duracion%60):02d})")
+                            pct_f = ((duracion - dur_a) / duracion) * 100.0; problemas.append(f"Audio [{lang}] incompleto (-{pct_f:.1f}%, {fmt_hms(dur_a)} vs vídeo {fmt_hms(duracion)})")
             else:
                 for lang, dur_a in audios_info:
                     if dur_a > 0 and (duracion - dur_a) > 120:
-                        pct_f = ((duracion - dur_a) / duracion) * 100.0; problemas.append(f"Audio [{lang}] incompleto (-{pct_f:.1f}%, {int(dur_a//60)}:{int(dur_a%60):02d} vs vídeo {int(duracion//60)}:{int(duracion%60):02d})")
+                        pct_f = ((duracion - dur_a) / duracion) * 100.0; problemas.append(f"Audio [{lang}] incompleto (-{pct_f:.1f}%, {fmt_hms(dur_a)} vs vídeo {fmt_hms(duracion)})")
 
     if not tiene_audio:
         problemas.append("Sin pista de audio")

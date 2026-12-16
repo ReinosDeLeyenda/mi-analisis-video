@@ -204,7 +204,7 @@ def formatear_duracion_columna(detalle):
         seg_a = int(m_aud.group(1)) * 60 + int(m_aud.group(2))
         seg_v = int(m_aud.group(3)) * 60 + int(m_aud.group(4))
         pct = ((seg_v - seg_a) / seg_v * 100.0) if seg_v > 0 else 0.0
-        return f"{m_aud.group(3)}:{m_aud.group(4)} / {m_aud.group(1)}:{m_aud.group(2)} (-{pct:.1f}%)"
+        return f"{fmt_hms(seg_v)} / {fmt_hms(seg_a)} (-{pct:.1f}%)"
 
     # 2. Caso Duración de vídeo incorrecta en cabecera (Frames reales)
     m_fr = re.search(r"Frames reales:\s*\d+\s*=\s*(\d+):(\d+) vs cabecera (\d+):(\d+)", detalle)
@@ -212,7 +212,7 @@ def formatear_duracion_columna(detalle):
         seg_r = int(m_fr.group(1)) * 60 + int(m_fr.group(2))
         seg_c = int(m_fr.group(3)) * 60 + int(m_fr.group(4))
         pct = ((seg_c - seg_r) / seg_c * 100.0) if seg_c > 0 else 0.0
-        return f"{m_fr.group(3)}:{m_fr.group(4)} / {m_fr.group(1)}:{m_fr.group(2)} (-{pct:.1f}%)"
+        return f"{fmt_hms(seg_c)} / {fmt_hms(seg_r)} (-{pct:.1f}%)"
 
     # 3. Caso Vídeo truncado al final
     m_tr = re.search(r"corte en (\d+):(\d+) vs cabecera (\d+):(\d+)", detalle)
@@ -220,6 +220,11 @@ def formatear_duracion_columna(detalle):
         seg_r = int(m_tr.group(1)) * 60 + int(m_tr.group(2))
         seg_c = int(m_tr.group(3)) * 60 + int(m_tr.group(4))
         pct = ((seg_c - seg_r) / seg_c * 100.0) if seg_c > 0 else 0.0
-        return f"{m_tr.group(3)}:{m_tr.group(4)} / {m_tr.group(1)}:{m_tr.group(2)} (-{pct:.1f}%)"
+        return f"{fmt_hms(seg_c)} / {fmt_hms(seg_r)} (-{pct:.1f}%)"
 
     return "—"
+def fmt_hms(seg):
+    s = max(0, int(seg))
+    h, rem = divmod(s, 3600)
+    m, sec = divmod(rem, 60)
+    return f"{h:02d}:{m:02d}:{sec:02d}" if h > 0 else f"{m:02d}:{sec:02d}"

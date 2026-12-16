@@ -1,7 +1,8 @@
-﻿import os
+﻿import re
+import os
 import tkinter as tk
 from tkinter import ttk
-from config_db import censurar_ruta, debe_ocultar_detalle, formatear_duracion_columna, formatear_tamano
+from config_db import censurar_ruta, debe_ocultar_detalle, fmt_hms, formatear_duracion_columna, formatear_tamano
 
 def mostrar_overlay(app, titulo, subtitulo="Por favor espera..."):
     def _show():
@@ -41,11 +42,11 @@ def recargar_tabla(app):
     for item in app.tree.get_children():
         app.tree.delete(item)
     app.rutas_reales_tree.clear()
-    analizados = app.db.obtener_analizados()
-    carpetas_ign = [os.path.normcase(os.path.normpath(d)) for d in app.config.get("carpetas_ignoradas", list())]
     ignorar = app.var_ignorar_micro.get()
     umbral_aud = int(str(app.var_umbral_audio.get()).replace("%", "") or 0)
-    errores = 0
+    analizados = app.db.obtener_analizados()
+    carpetas_ign = [os.path.normcase(os.path.normpath(d)) for d in app.config.get("carpetas_ignoradas", list())]
+
     for ruta, datos_reg in analizados.items():
         tam_b, estado, detalle = datos_reg[0], datos_reg[1], datos_reg[2]
         ruta_nc = os.path.normcase(os.path.normpath(ruta))
@@ -54,11 +55,9 @@ def recargar_tabla(app):
         if estado not in ("OK", "IGNORADO"):
             if debe_ocultar_detalle(detalle, ignorar, umbral_aud):
                 continue
-            iid = app.tree.insert("", tk.END, values=(estado, formatear_tamano(tam_b), formatear_duracion_columna(detalle), censurar_ruta(ruta), detalle))
+            det_hms = re.sub(r"\b(\d{2,3}):(\d{2})\b", lambda m: fmt_hms(int(m.group(1))*60 + int(m.group(2))) if int(m.group(1)) >= 60 else m.group(0), detalle)
+            iid = app.tree.insert("", tk.END, values=(estado, formatear_tamano(tam_b), formatear_duracion_columna(detalle), censurar_ruta(ruta), det_hms))
             app.rutas_reales_tree[iid] = ruta
-            errores += 1
-    if analizados:
-        app.var_estado.set(f"Sesion restaurada: {len(analizados)} verificados ({errores} con errores).")
 
 class ToolTip:
     def __init__(self, widget, texto):
