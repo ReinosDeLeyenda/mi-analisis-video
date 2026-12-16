@@ -3,7 +3,7 @@ import os
 import subprocess
 import threading
 from tkinter import messagebox
-from config_db import censurar_ruta, debe_ocultar_detalle, formatear_tamano
+from config_db import censurar_ruta, debe_ocultar_detalle, formatear_duracion_columna, formatear_tamano
 from motor_ffmpeg import analizar_video_individual, obtener_duracion_stream, preparar_datos_ondas, subprocess_flags
 from ui_overlay import actualizar_overlay, mostrar_overlay, ocultar_overlay
 from ventanas_ui import abrir_ventana_ondas
@@ -42,7 +42,7 @@ def lanzar_reanalisis_hilo(app, items):
                     rep += 1
                     app.root.after(0, lambda i=iid: app.tree.delete(i))
                 else:
-                    app.root.after(0, lambda i=iid, e=est, r=censurar_ruta(ruta), d=det: app.tree.item(i, values=(e, formatear_tamano(tam), r, d)))
+                    app.root.after(0, lambda i=iid, e=est, r=censurar_ruta(ruta), d=det: app.tree.item(i, values=(e, formatear_tamano(tam), formatear_duracion_columna(d), r, d)))
         ocultar_overlay(app)
         app.actualizar_estado_ui(f"Reanalisis completado: {rep}/{len(items)} reparados.")
     threading.Thread(target=_run, daemon=True).start()
