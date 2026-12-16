@@ -79,7 +79,9 @@ def lanzar_recorte_hilo(app, rutas):
                 res = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,duration:stream_tags=DURATION", "-of", "json", ruta_video], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, creationflags=subprocess_flags())
                 datos = json.loads(res.stdout or "{}")
                 dur_vid = float(datos.get("format", {}).get("duration", 0))
+                videos = [s for s in datos.get("streams", list()) if s.get("codec_type") == "video"]
                 audios = [s for s in datos.get("streams", list()) if s.get("codec_type") == "audio"]
+                dur_pista_v = obtener_duracion_stream(videos[0]) if videos else 0.0
                 durs_a = [obtener_duracion_stream(a) for a in audios if obtener_duracion_stream(a) > 0]
                 if not durs_a or dur_vid <= 0:
                     continue
@@ -95,8 +97,11 @@ def lanzar_recorte_hilo(app, rutas):
                     return resp[0]
 
                 if (dur_vid - fin_audio) > 5:
-                    actualizar_overlay(app, f"Comprobando imagen post-audio en {nombre}...")
-                    es_negro, msg_vis = verificar_negro_desde(ruta_video, fin_audio, dur_vid)
+                    if 10 < dur_pista_v <= (fin_audio + 5):
+                        es_negro, msg_vis = True, f"\n\n✅ La pista de vídeo ya termina en {int(dur_pista_v//60)}:{int(dur_pista_v%60):02d} (el exceso hasta {int(dur_vid//60)}:{int(dur_vid%60):02d} es segmento corrupto o cabecera falsa)."
+                    else:
+                        actualizar_overlay(app, f"Comprobando imagen post-audio en {nombre}...")
+                        es_negro, msg_vis = verificar_negro_desde(ruta_video, fin_audio, dur_vid)
                     if not es_negro:
                         mc, sc = divmod(int(fin_audio), 60)
                         mv, sv = divmod(int(dur_vid), 60)
@@ -108,7 +113,10 @@ def lanzar_recorte_hilo(app, rutas):
                 elif (dur_vid - fin_audio) <= 5:
                     if (dur_vid - min_audio) > 5 and len(rutas) == 1:
                         actualizar_overlay(app, f"Comprobando imagen post-audio en {nombre}...")
-                        es_negro, msg_vis = verificar_negro_desde(ruta_video, min_audio, dur_vid)
+                        if 10 < dur_pista_v <= (min_audio + 5):
+                            es_negro, msg_vis = True, f"\n\n✅ La pista de vídeo ya termina en {int(dur_pista_v//60)}:{int(dur_pista_v%60):02d} (el exceso es solo por una pista de audio secundaria estirada)."
+                        else:
+                            es_negro, msg_vis = verificar_negro_desde(ruta_video, min_audio, dur_vid)
                         mc, sc = divmod(int(min_audio), 60)
                         mv, sv = divmod(int(dur_vid), 60)
                         titulo_dlg = "Pista completa detectada" if es_negro else "🛑 NO RECORTAR - IMAGEN ACTIVA"

@@ -149,64 +149,117 @@ def abrir_ventana_ondas(app, resultados_por_video, ancho_w):
         win.after(80, lambda st=estado_vista: _redibujar_todas(st))
 
 def abrir_ventana_diagnostico(root, ruta):
+    from config_db import fmt_hms
+    from motor_ffmpeg import obtener_duracion_stream
+    from ui_tema import obtener_paleta
     oscuro = str(root.cget("bg")) == "#1e1e1e"
     pal = obtener_paleta(oscuro)
+
     win = tk.Toplevel(root)
     win.title(f"🔍 Análisis Profundo - {os.path.basename(ruta)}")
-    win.geometry("820x520")
+    win.geometry("840x540")
+    win.configure(bg=pal["bg"])
+
     top_f = ttk.Frame(win, padding="8")
     top_f.pack(fill=tk.X)
-    ttk.Label(top_f, text=f"Archivo: {censurar_ruta(ruta)}", font=("Segoe UI", 9, "bold")).pack(side=tk.LEFT)
+    ttk.Label(top_f, text=f"Archivo: {os.path.basename(ruta)}", font=("Segoe UI", 9, "bold")).pack(anchor="w")
+    ttk.Label(top_f, text=f"Ruta: {censurar_ruta(ruta)}", font=("Segoe UI", 8)).pack(anchor="w")
+
     pb = ttk.Progressbar(win, mode="indeterminate")
     pb.pack(fill=tk.X, padx=8, pady=(0, 6))
     pb.start(15)
+
     txt_frame = ttk.Frame(win, padding="8")
     txt_frame.pack(fill=tk.BOTH, expand=True)
+
     txt = tk.Text(txt_frame, wrap=tk.WORD, font=("Consolas", 9), bg=pal["panel"], fg=pal["fg"], insertbackground=pal["fg"])
     scroll = ttk.Scrollbar(txt_frame, orient=tk.VERTICAL, command=txt.yview)
     txt.configure(yscrollcommand=scroll.set)
     txt.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
     scroll.pack(side=tk.RIGHT, fill=tk.Y)
+
     txt.insert(tk.END, "Ejecutando decodificación completa de principio a fin (100%) con FFmpeg...\nPor favor espera unos segundos...\n\n")
+
     btn_f = ttk.Frame(win, padding="8")
     btn_f.pack(fill=tk.X)
-    ttk.Button(btn_f, text="📋 Copiar informe", command=lambda: (root.clipboard_clear(), root.clipboard_append(f"Archivo: {os.path.basename(ruta)}\nRuta: {censurar_ruta(ruta)}\n\n" + txt.get("1.0", tk.END)))).pack(side=tk.RIGHT)
+    ttk.Button(btn_f, text="📋 Copiar informe", command=lambda: (root.clipboard_clear(), root.clipboard_append(txt.get("1.0", tk.END)))).pack(side=tk.RIGHT)
 
     def _worker():
-        res_p = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=format_name,duration,bit_rate:stream=index,codec_type,codec_name,width,height,r_frame_rate,channels,sample_rate:stream_tags=language,title,DURATION", "-of", "json", ruta], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, creationflags=subprocess_flags())
+        res_p = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=format_name,duration,bit_rate:stream=index,codec_type,codec_name,width,height,r_frame_rate,channels,sample_rate,duration:stream_tags=language,title,DURATION", "-of", "json", ruta], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, creationflags=subprocess_flags())
         info_json = json.loads(res_p.stdout or "{}")
+
         res_f = subprocess.run(["ffmpeg", "-v", "warning", "-stats", "-stats_period", "0.5", "-i", ruta, "-f", "null", "-"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600, creationflags=subprocess_flags())
+
         ultimo_t, eventos = 0.0, list()
         for linea in (res_f.stderr or "").splitlines():
             m_t = re.search(r"time=(\d+):(\d+):(\d+\.\d+)", linea)
-            if m_t: ultimo_t = int(m_t.group(1))*3600 + int(m_t.group(2))*60 + float(m_t.group(3))
+            if m_t:
+                ultimo_t = int(m_t.group(1))*3600 + int(m_t.group(2))*60 + float(m_t.group(3))
             elif linea.strip() and not linea.startswith("frame=") and not linea.startswith("size=") and "Discarding stream metadata" not in linea:
-                eventos.append((ultimo_t, f"[{int(ultimo_t)//60:02d}:{int(ultimo_t)%60:02d}] {linea.strip()}"))
+                eventos.append((ultimo_t, f"[{fmt_hms(ultimo_t)}] {linea.strip()}"))
+
         fmt = info_json.get("format", {})
         dur_tot = float(fmt.get("duration", 0))
-        lineas_out = ["=== RESUMEN DEL DIAGNÓSTICO ===", f"Contenedor: {fmt.get('format_name', 'N/A')} | Duración: {int(dur_tot//60)}:{int(dur_tot%60):02d} | Bitrate: {int(int(fmt.get('bit_rate', 0))/1000)} kbps"]
-        for s in info_json.get("streams", list()):
-            idx, ctype, cname, tags = s.get("index"), s.get("codec_type", "").upper(), s.get("codec_name", ""), s.get("tags", {})
-            if ctype == "VIDEO": lineas_out.append(f"  Stream #{idx} [VIDEO]: {cname} {s.get('width')}x{s.get('height')} @ {s.get('r_frame_rate')} fps")
-            elif ctype == "AUDIO": lineas_out.append(f"  Stream #{idx} [AUDIO {tags.get('language', '')}]: {cname} ({s.get('channels')} ch, {s.get('sample_rate')} Hz) | Tag DURATION: {tags.get('DURATION', 'N/A')}")
-        lineas_out.append("")
-        if not eventos:
-            lineas_out.append("✅ RESULTADO: 0 errores ni advertencias en toda la decodificación de principio a fin. El archivo está 100% sano.")
-        else:
-            t_min, t_max = min(e[0] for e in eventos), max(e[0] for e in eventos)
-            span = t_max - t_min
-            lineas_out.extend([f"⚠️ TOTAL DE AVISOS DETECTADOS: {len(eventos)}", f"⏱️ RANGO TEMPORAL AFECTADO: Desde {int(t_min//60):02d}:{int(t_min%60):02d} hasta {int(t_max//60):02d}:{int(t_max%60):02d} (duración del tramo: {span:.1f}s)"])
-            lineas_out.append("💡 DIAGNÓSTICO: Fallo puntual aislado (< 2 segundos). Suele ser un micro-artefacto imperceptible o de cabecera." if (span <= 2.0 or len(eventos) <= 10) else "💡 DIAGNÓSTICO: Errores recurrentes o prolongados a lo largo del archivo.")
-            lineas_out.append("\n=== DETALLE CRONOLÓGICO ===")
-            lineas_out.extend([txt_ev for _, txt_ev in eventos[:200]])
-            if len(eventos) > 200: lineas_out.append(f"... y {len(eventos) - 200} líneas más.")
-        reporte_final = "\n".join(lineas_out)
-        def _mostrar():
-            if not win.winfo_exists(): return
-            pb.stop(); pb.pack_forget(); txt.delete("1.0", tk.END); txt.insert(tk.END, reporte_final)
-        root.after(0, _mostrar)
-    threading.Thread(target=_worker, daemon=True).start()
+        lineas_out = [
+            f"Archivo: {os.path.basename(ruta)}",
+            f"Ruta: {censurar_ruta(ruta)}",
+            "",
+            "=== RESUMEN DEL DIAGNÓSTICO ===",
+            f"Contenedor: {fmt.get('format_name', 'N/A')} | Duración: {fmt_hms(dur_tot)} | Bitrate: {int(int(fmt.get('bit_rate', 0))/1000)} kbps"
+        ]
 
+        desfases = list()
+        for s in info_json.get("streams", list()):
+            idx = s.get("index")
+            ctype = s.get("codec_type", "").upper()
+            cname = s.get("codec_name", "")
+            tags = s.get("tags", {})
+            lang = tags.get("language", "")
+            dur_s = obtener_duracion_stream(s)
+            if ctype == "VIDEO":
+                lineas_out.append(f"  Stream #{idx} [VIDEO]: {cname} {s.get('width')}x{s.get('height')} @ {s.get('r_frame_rate')} fps | Duración: {fmt_hms(dur_s) if dur_s > 0 else 'N/A'}")
+                if dur_s > 10 and (dur_tot - dur_s) > 10:
+                    desfases.append(f"Stream #{idx} [VIDEO] dura {fmt_hms(dur_s)}, pero el contenedor dura {fmt_hms(dur_tot)} (estirado por otra pista).")
+            elif ctype == "AUDIO":
+                lineas_out.append(f"  Stream #{idx} [AUDIO {lang}]: {cname} ({s.get('channels')} ch, {s.get('sample_rate')} Hz) | Tag DURATION: {tags.get('DURATION', 'N/A')}")
+                if dur_s > 10 and (dur_tot - dur_s) > 10:
+                    desfases.append(f"Stream #{idx} [AUDIO {lang}] incompleto: dura {fmt_hms(dur_s)} frente a {fmt_hms(dur_tot)} del contenedor.")
+
+        lineas_out.append("")
+        if not eventos and not desfases:
+            lineas_out.append("✅ RESULTADO: 0 errores ni desfases de duración en toda la decodificación. El archivo está 100% sano.")
+        else:
+            if desfases:
+                lineas_out.append("⚠️ DESFASES DE DURACIÓN DETECTADOS:")
+                for d_msg in desfases:
+                    lineas_out.append(f"  • {d_msg}")
+                lineas_out.append("")
+            if eventos:
+                t_min, t_max = min(e[0] for e in eventos), max(e[0] for e in eventos)
+                span = t_max - t_min
+                lineas_out.extend([
+                    f"⚠️ TOTAL DE AVISOS DE DECODIFICACIÓN: {len(eventos)}",
+                    f"⏱️ RANGO TEMPORAL AFECTADO: Desde {fmt_hms(t_min)} hasta {fmt_hms(t_max)} (tramo: {span:.1f}s)",
+                    "💡 DIAGNÓSTICO: Fallo puntual aislado (< 2 segundos)." if (span <= 2.0 or len(eventos) <= 10) else "💡 DIAGNÓSTICO: Errores recurrentes o prolongados a lo largo del archivo.",
+                    "\n=== DETALLE CRONOLÓGICO ==="
+                ])
+                lineas_out.extend([txt_ev for _, txt_ev in eventos[:200]])
+                if len(eventos) > 200:
+                    lineas_out.append(f"... y {len(eventos) - 200} líneas más.")
+
+        reporte_final = "\n".join(lineas_out)
+
+        def _mostrar():
+            if not win.winfo_exists():
+                return
+            pb.stop()
+            pb.pack_forget()
+            txt.delete("1.0", tk.END)
+            txt.insert(tk.END, reporte_final)
+
+        root.after(0, _mostrar)
+
+    threading.Thread(target=_worker, daemon=True).start()
 def abrir_ventana_configuracion(app):
     from ui_overlay import ToolTip, recargar_tabla
     from ui_tema import obtener_paleta
@@ -224,7 +277,6 @@ def abrir_ventana_configuracion(app):
     frm = ttk.Frame(win, padding="14")
     frm.pack(fill=tk.BOTH, expand=True)
 
-    # Fila 0: Muestreo y Segundos muestra
     ttk.Label(frm, text="Muestreo (%):").grid(row=0, column=0, padx=4, pady=6, sticky="w")
     cb_pct = ttk.Combobox(frm, textvariable=app.var_porcentaje, width=8, state="readonly", values=("Fast", "0", "5", "10", "20", "25", "50", "100"))
     cb_pct.grid(row=0, column=1, padx=4, pady=6, sticky="w")
@@ -233,23 +285,19 @@ def abrir_ventana_configuracion(app):
     ttk.Label(frm, text="Segs muestra:").grid(row=0, column=2, padx=4, pady=6, sticky="w")
     ttk.Spinbox(frm, from_=1, to=30, textvariable=app.var_segundos, width=6).grid(row=0, column=3, padx=4, pady=6, sticky="w")
 
-    # Fila 1: Hilos CPU y GPU
     ttk.Label(frm, text="Hilos CPU:").grid(row=1, column=0, padx=4, pady=6, sticky="w")
     ttk.Spinbox(frm, from_=1, to=32, textvariable=app.var_hilos, width=8).grid(row=1, column=1, padx=4, pady=6, sticky="w")
 
     ttk.Label(frm, text="Aceleración GPU:").grid(row=1, column=2, padx=4, pady=6, sticky="w")
     ttk.Combobox(frm, textvariable=app.var_hwaccel, width=11, state="readonly", values=("auto", "d3d11va", "vulkan", "cuda", "vaapi", "videotoolbox", "none")).grid(row=1, column=3, padx=4, pady=6, sticky="w")
 
-    # Fila 2: Ignorar audio corto (< %)
     ttk.Label(frm, text="Ignorar audio corto (<):").grid(row=2, column=0, columnspan=2, padx=4, pady=6, sticky="w")
     cb_aud = ttk.Combobox(frm, textvariable=app.var_umbral_audio, width=8, state="readonly", values=("0%", "5%", "10%", "15%", "20%"))
     cb_aud.grid(row=2, column=2, padx=4, pady=6, sticky="w")
 
-    # Fila 3 y 4: Checkbuttons
     ttk.Checkbutton(frm, text="Ignorar micro-errores imperceptibles (1 paquete/frame)", variable=app.var_ignorar_micro).grid(row=3, column=0, columnspan=4, padx=4, pady=6, sticky="w")
     ttk.Checkbutton(frm, text="Buscar actualizaciones automáticamente al iniciar", variable=app.var_auto_update).grid(row=4, column=0, columnspan=4, padx=4, pady=6, sticky="w")
 
-    # Fila 5: Carpetas ignoradas
     ttk.Label(frm, text="Directorios ignorados:").grid(row=5, column=0, columnspan=4, padx=4, pady=(8, 2), sticky="w")
     lb_ign = tk.Listbox(frm, height=5, bg=pal["panel"], fg=pal["fg"], selectbackground=pal["sel"], selectforeground="#ffffff", highlightbackground=pal["border"])
     lb_ign.grid(row=6, column=0, columnspan=4, padx=4, pady=2, sticky="ew")
@@ -258,8 +306,7 @@ def abrir_ventana_configuracion(app):
 
     def _quitar_dir_ign():
         sel = lb_ign.curselection()
-        if not sel:
-            return
+        if not sel: return
         idx = sel[0]
         val = lb_ign.get(idx)
         lb_ign.delete(idx)
