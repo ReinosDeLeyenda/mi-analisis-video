@@ -245,15 +245,17 @@ def clasificar_severidad(estado, detalle):
         "pantalla en negro (recortable)",
         "-> recortable",
         "duración de vídeo incorrecta en cabecera",
-        "pista de audio secundaria estira el archivo"
+        "pista de audio secundaria estira el archivo",
+        "todas las pistas acaban antes",
+        "contenedor estirado por subtítulos"
     )):
         return "recortable"
 
     # 2. ROJO: Corruptos graves, DRM, sin pistas, truncados o bloques EBML/H264 rotos (reemplazar fuente)
-    if est_up == "CORRUPTO_CABECERA" or any(k in det_low for k in (
+    if est_up == "CORRUPTO_CABECERA" or det_low.count("[") >= 2 or any(k in det_low for k in (
         "drm", "enca", "sin pista de audio", "sin pista de vídeo", "sin pistas",
-        "timeout decodificando", "vídeo truncado/corrupto", "invalid as first byte of an ebml",
-        "invalid nal unit size", "gray chroma", "block unavailable", "cabac", "error while decoding mb",
+        "timeout decodificando", "vídeo truncado/corrupto", 
+           "cabac", "error while decoding mb",
         "moov atom not found", "invalid data found"
     )):
         return "critico"
