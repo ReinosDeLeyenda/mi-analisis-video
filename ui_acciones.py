@@ -20,7 +20,7 @@ def lanzar_ondas_hilo(app, videos):
 def lanzar_reanalisis_hilo(app, items):
     mostrar_overlay(app, "Reanalizando seleccionados", f"Procesando {len(items)} archivo(s)...")
     def _run():
-        pct = -1 if app.var_porcentaje.get() in ("Fast", "Turbo") else int(app.var_porcentaje.get())
+        pct = 10 if app.var_porcentaje.get() in ("Fast", "Turbo") else int(app.var_porcentaje.get())
         seg = int(app.var_segundos.get())
         hw = None if app.var_hwaccel.get() == "none" else app.var_hwaccel.get()
         ign = bool(app.var_ignorar_micro.get())
