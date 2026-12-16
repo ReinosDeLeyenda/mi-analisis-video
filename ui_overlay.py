@@ -1,7 +1,7 @@
 ﻿import os
 import tkinter as tk
 from tkinter import ttk
-from config_db import MICRO_ERRORES_AUDIO, censurar_ruta, formatear_tamano
+from config_db import censurar_ruta, debe_ocultar_detalle, formatear_tamano
 
 def mostrar_overlay(app, titulo, subtitulo="Por favor espera..."):
     def _show():
@@ -42,15 +42,44 @@ def recargar_tabla(app):
         app.tree.delete(item)
     app.rutas_reales_tree.clear()
     analizados = app.db.obtener_analizados()
+    carpetas_ign = [os.path.normcase(os.path.normpath(d)) for d in app.config.get("carpetas_ignoradas", list())]
     ignorar = app.var_ignorar_micro.get()
+    umbral_aud = int(str(app.var_umbral_audio.get()).replace("%", "") or 0)
     errores = 0
     for ruta, datos_reg in analizados.items():
         tam_b, estado, detalle = datos_reg[0], datos_reg[1], datos_reg[2]
+        ruta_nc = os.path.normcase(os.path.normpath(ruta))
+        if any(ruta_nc == d or ruta_nc.startswith(d + os.sep) for d in carpetas_ign):
+            continue
         if estado not in ("OK", "IGNORADO"):
-            if ignorar and any(m in detalle for m in MICRO_ERRORES_AUDIO):
+            if debe_ocultar_detalle(detalle, ignorar, umbral_aud):
                 continue
             iid = app.tree.insert("", tk.END, values=(estado, formatear_tamano(tam_b), censurar_ruta(ruta), detalle))
             app.rutas_reales_tree[iid] = ruta
             errores += 1
     if analizados:
         app.var_estado.set(f"Sesion restaurada: {len(analizados)} verificados ({errores} con errores).")
+
+class ToolTip:
+    def __init__(self, widget, texto):
+        self.widget = widget
+        self.texto = texto
+        self.tip_win = None
+        widget.bind("<Enter>", self.mostrar)
+        widget.bind("<Leave>", self.ocultar)
+
+    def mostrar(self, event=None):
+        if self.tip_win or not self.texto:
+            return
+        x = self.widget.winfo_rootx() + 20
+        y = self.widget.winfo_rooty() + self.widget.winfo_height() + 6
+        self.tip_win = tw = tk.Toplevel(self.widget)
+        tw.wm_overrideredirect(True)
+        tw.wm_geometry(f"+{x}+{y}")
+        lbl = tk.Label(tw, text=self.texto, justify=tk.LEFT, background="#ffffe0", foreground="#111111", relief=tk.SOLID, borderwidth=1, padx=8, pady=6, font=("Segoe UI", 8))
+        lbl.pack()
+
+    def ocultar(self, event=None):
+        if self.tip_win:
+            self.tip_win.destroy()
+            self.tip_win = None

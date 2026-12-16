@@ -20,6 +20,11 @@ FALSOS_POSITIVOS = (
     "File ended prematurely",
     "Overread SPS by",
     "[mjpeg",
+    "[png",
+    "Invalid frame dimensions 0x0",
+    "SEI type 5 size",
+    "VPS 0 does not exist",
+    "Profile 5 RPUs should not use NLU",
     "Invalid NAL unit size (1296050668",
     "no keyframe",
     "Header missing",
@@ -66,6 +71,13 @@ MICRO_ERRORES = (
     "new bit allocation info must be present",
     "invalid coupling range",
     "Decode error rate",
+    "new coupling strategy",
+    "invalid spectral extension",
+    "invalid or unsupported",
+    "invalid new backstep",
+    "Prediction is not allowed in AAC-LC",
+    "invalid sample rate",
+    "Reserved bit set",
     "env_facs_q",
     "noise_facs_q",
     "ps extension overflow",
@@ -108,7 +120,8 @@ class GestorPersistencia:
     def cargar_config(self):
         default = {
             "rutas": [],
-            "porcentaje": "Turbo",
+        "carpetas_ignoradas": [],
+            "porcentaje": "Fast",
             "segundos": 2,
             "hwaccel": "auto",
             "hilos": 4,
@@ -165,3 +178,21 @@ def formatear_tamano(tam_bytes):
     if tam_bytes >= 1024:
         return f"{tam_bytes / 1024:.0f} KB"
     return f"{tam_bytes} B"
+def debe_ocultar_detalle(detalle, ignorar_micro, umbral_audio_pct):
+    import re
+    partes = [p.strip() for p in detalle.split("|") if p.strip()]
+    if not partes:
+        return False
+    for p in partes:
+        if ignorar_micro and any(m in p for m in MICRO_ERRORES):
+            continue
+        m_aud = re.search(r"Audio \[.*?\] incompleto \((?:-[\d\.]+%,\s*)?(\d+):(\d+) vs vídeo (\d+):(\d+)\)", p)
+        if m_aud and umbral_audio_pct > 0:
+            dur_a = int(m_aud.group(1)) * 60 + int(m_aud.group(2))
+            dur_v = int(m_aud.group(3)) * 60 + int(m_aud.group(4))
+            if dur_v > 0:
+                pct_falta = ((dur_v - dur_a) / dur_v) * 100.0
+                if pct_falta <= umbral_audio_pct:
+                    continue
+        return False
+    return True
