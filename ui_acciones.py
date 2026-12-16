@@ -29,7 +29,7 @@ def lanzar_reanalisis_hilo(app, items):
             actualizar_overlay(app, f"Analizando {os.path.basename(ruta)}...")
             if not os.path.exists(ruta):
                 app.db.eliminar_registro(ruta)
-                app.root.after(0, lambda i=iid: app.tree.delete(i))
+                app.root.after(0, lambda i=iid: app.tree.delete(i) if app.tree.exists(i) else None)
                 rep += 1
                 continue
             tam = os.path.getsize(ruta) if os.path.exists(ruta) else -1
@@ -40,7 +40,7 @@ def lanzar_reanalisis_hilo(app, items):
                 umbral_aud = int(str(app.var_umbral_audio.get()).replace("%", "") or 0)
                 if est in ("OK", "IGNORADO") or debe_ocultar_detalle(det, ign, umbral_aud):
                     rep += 1
-                    app.root.after(0, lambda i=iid: app.tree.delete(i))
+                    app.root.after(0, lambda i=iid: app.tree.delete(i) if app.tree.exists(i) else None)
                 else:
                     app.root.after(0, lambda i=iid, e=est, r=censurar_ruta(ruta), d=det: app.tree.item(i, values=(e, formatear_tamano(tam), formatear_duracion_columna(d), r, d)))
         ocultar_overlay(app)
@@ -99,7 +99,9 @@ def lanzar_recorte_hilo(app, rutas):
                     return resp[0]
 
                 if (dur_vid - fin_audio) > 5:
-                    if 10 < dur_pista_v <= (fin_audio + 5):
+                    from motor_ffmpeg import obtener_duracion_real_frames
+                    dur_fr_chk, _ = obtener_duracion_real_frames(ruta_video, videos[0].get("r_frame_rate", "25/1")) if videos else (0.0, 0)
+                    if (10 < dur_pista_v <= (fin_audio + 5)) or (10 < dur_fr_chk <= (fin_audio + 12)):
                         es_negro, msg_vis = True, f"\n\n✅ La pista de vídeo ya termina en {int(dur_pista_v//60)}:{int(dur_pista_v%60):02d} (el exceso hasta {int(dur_vid//60)}:{int(dur_vid%60):02d} es segmento corrupto o cabecera falsa)."
                     else:
                         actualizar_overlay(app, f"Comprobando imagen post-audio en {nombre}...")
