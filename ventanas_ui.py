@@ -2,11 +2,15 @@
 from tkinter import ttk
 from PIL import Image, ImageTk
 from config_db import censurar_ruta
+from ui_tema import obtener_paleta
 from motor_ffmpeg import subprocess_flags
 
 def abrir_ventana_ondas(app, resultados_por_video, ancho_w):
     if not resultados_por_video: return
+    oscuro = bool(getattr(app, "var_modo_oscuro", None) and app.var_modo_oscuro.get())
+    pal = obtener_paleta(oscuro)
     win = tk.Toplevel(app.root)
+    win.configure(bg=pal["bg"])
     win.title("Gráfica de Ondas (Rueda ratón: Zoom | Arrastrar: Mover | Doble clic: 1x)")
     win.geometry("1220x700")
     win.minsize(700, 450)
@@ -72,7 +76,7 @@ def abrir_ventana_ondas(app, resultados_por_video, ancho_w):
                         item_c["tk_ref"] = tk_img
                         canvas.create_image(10 + int(vis_ini - off_x), 4, anchor="nw", image=tk_img)
 
-                canvas.create_line(10, y_eje, 10 + w_disp, y_eje, fill="#333333", width=1.5)
+                canvas.create_line(10, y_eje, 10 + w_disp, y_eje, fill=pal["border"], width=1.5)
                 if duracion_seg > 0:
                     if p["es_corta"]:
                         x_corte = 10 + (p["dur_pista"] / duracion_seg) * w_total - off_x
@@ -96,9 +100,9 @@ def abrir_ventana_ondas(app, resultados_por_video, ancho_w):
                     while t_curr <= t_fin_vis:
                         x_tick = 10 + (t_curr / duracion_seg) * w_total - off_x
                         if 10 <= x_tick <= 10 + w_disp - 35:
-                            canvas.create_line(x_tick, y_eje, x_tick, y_eje + 7, fill="#111111", width=1.5)
+                            canvas.create_line(x_tick, y_eje, x_tick, y_eje + 7, fill=pal["fg"], width=1.5)
                             mm, ss = divmod(int(t_curr), 60)
-                            canvas.create_text(x_tick, y_eje + 16, text=f"{mm}m" if paso_seg >= 60 else f"{mm}:{ss:02d}", font=("Segoe UI", 8, "bold"), fill="#111111")
+                            canvas.create_text(x_tick, y_eje + 16, text=f"{mm}m" if paso_seg >= 60 else f"{mm}:{ss:02d}", font=("Segoe UI", 8, "bold"), fill=pal["fg"])
                         t_curr += paso_seg
                     x_fin_tot = 10 + w_total - off_x
                     if 10 <= x_fin_tot <= 10 + w_disp + 2:
@@ -129,7 +133,7 @@ def abrir_ventana_ondas(app, resultados_por_video, ancho_w):
             ttk.Label(tab, text=f"Pista Audio #{a_idx + 1} [{p['idioma']} - {p['codec']}]:", font=("Segoe UI", 8, "bold")).pack(anchor="w", pady=(4, 0))
             if p["img_path"] and os.path.exists(p["img_path"]):
                 pil_img = Image.open(p["img_path"]).convert("RGBA")
-                canvas = tk.Canvas(tab, height=alto_pista + 38, bg="#f0f0f0", highlightthickness=0, cursor="sb_h_double_arrow")
+                canvas = tk.Canvas(tab, height=alto_pista + 38, bg="#252526" if oscuro else "#f0f0f0", highlightthickness=0, cursor="sb_h_double_arrow")
                 canvas.pack(fill=tk.X, expand=False, pady=(0, 4))
                 canvas.bind("<Enter>", lambda e: e.widget.focus_set())
                 canvas.bind("<MouseWheel>", _al_rueda_raton)
@@ -145,6 +149,8 @@ def abrir_ventana_ondas(app, resultados_por_video, ancho_w):
         win.after(80, lambda st=estado_vista: _redibujar_todas(st))
 
 def abrir_ventana_diagnostico(root, ruta):
+    oscuro = str(root.cget("bg")) == "#1e1e1e"
+    pal = obtener_paleta(oscuro)
     win = tk.Toplevel(root)
     win.title(f"🔍 Análisis Profundo - {os.path.basename(ruta)}")
     win.geometry("820x520")
@@ -156,7 +162,7 @@ def abrir_ventana_diagnostico(root, ruta):
     pb.start(15)
     txt_frame = ttk.Frame(win, padding="8")
     txt_frame.pack(fill=tk.BOTH, expand=True)
-    txt = tk.Text(txt_frame, wrap=tk.WORD, font=("Consolas", 9))
+    txt = tk.Text(txt_frame, wrap=tk.WORD, font=("Consolas", 9), bg=pal["panel"], fg=pal["fg"], insertbackground=pal["fg"])
     scroll = ttk.Scrollbar(txt_frame, orient=tk.VERTICAL, command=txt.yview)
     txt.configure(yscrollcommand=scroll.set)
     txt.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
@@ -200,3 +206,71 @@ def abrir_ventana_diagnostico(root, ruta):
             pb.stop(); pb.pack_forget(); txt.delete("1.0", tk.END); txt.insert(tk.END, reporte_final)
         root.after(0, _mostrar)
     threading.Thread(target=_worker, daemon=True).start()
+
+def abrir_ventana_configuracion(app):
+    from ui_overlay import ToolTip, recargar_tabla
+    from ui_tema import obtener_paleta
+    oscuro = bool(app.var_modo_oscuro.get())
+    pal = obtener_paleta(oscuro)
+
+    win = tk.Toplevel(app.root)
+    win.title("⚙️ Configuración del Auditor")
+    win.geometry("490x430")
+    win.resizable(False, False)
+    win.configure(bg=pal["bg"])
+    win.transient(app.root)
+    win.grab_set()
+
+    frm = ttk.Frame(win, padding="14")
+    frm.pack(fill=tk.BOTH, expand=True)
+
+    # Fila 0: Muestreo y Segundos muestra
+    ttk.Label(frm, text="Muestreo (%):").grid(row=0, column=0, padx=4, pady=6, sticky="w")
+    cb_pct = ttk.Combobox(frm, textvariable=app.var_porcentaje, width=8, state="readonly", values=("Fast", "0", "5", "10", "20", "25", "50", "100"))
+    cb_pct.grid(row=0, column=1, padx=4, pady=6, sticky="w")
+    ToolTip(cb_pct, "Modos de muestreo:\n• Fast: Cabecera, duración de pistas, inicio (0%) y final (98%).\n• 0%: Solo cabecera y duración (sin decodificar).\n• 5% - 50%: Salta cada X% del vídeo.\n• 100%: Decodifica el vídeo completo.")
+
+    ttk.Label(frm, text="Segs muestra:").grid(row=0, column=2, padx=4, pady=6, sticky="w")
+    ttk.Spinbox(frm, from_=1, to=30, textvariable=app.var_segundos, width=6).grid(row=0, column=3, padx=4, pady=6, sticky="w")
+
+    # Fila 1: Hilos CPU y GPU
+    ttk.Label(frm, text="Hilos CPU:").grid(row=1, column=0, padx=4, pady=6, sticky="w")
+    ttk.Spinbox(frm, from_=1, to=32, textvariable=app.var_hilos, width=8).grid(row=1, column=1, padx=4, pady=6, sticky="w")
+
+    ttk.Label(frm, text="Aceleración GPU:").grid(row=1, column=2, padx=4, pady=6, sticky="w")
+    ttk.Combobox(frm, textvariable=app.var_hwaccel, width=11, state="readonly", values=("auto", "d3d11va", "vulkan", "cuda", "vaapi", "videotoolbox", "none")).grid(row=1, column=3, padx=4, pady=6, sticky="w")
+
+    # Fila 2: Ignorar audio corto (< %)
+    ttk.Label(frm, text="Ignorar audio corto (<):").grid(row=2, column=0, columnspan=2, padx=4, pady=6, sticky="w")
+    cb_aud = ttk.Combobox(frm, textvariable=app.var_umbral_audio, width=8, state="readonly", values=("0%", "5%", "10%", "15%", "20%"))
+    cb_aud.grid(row=2, column=2, padx=4, pady=6, sticky="w")
+
+    # Fila 3 y 4: Checkbuttons
+    ttk.Checkbutton(frm, text="Ignorar micro-errores imperceptibles (1 paquete/frame)", variable=app.var_ignorar_micro).grid(row=3, column=0, columnspan=4, padx=4, pady=6, sticky="w")
+    ttk.Checkbutton(frm, text="Buscar actualizaciones automáticamente al iniciar", variable=app.var_auto_update).grid(row=4, column=0, columnspan=4, padx=4, pady=6, sticky="w")
+
+    # Fila 5: Carpetas ignoradas
+    ttk.Label(frm, text="Directorios ignorados:").grid(row=5, column=0, columnspan=4, padx=4, pady=(8, 2), sticky="w")
+    lb_ign = tk.Listbox(frm, height=5, bg=pal["panel"], fg=pal["fg"], selectbackground=pal["sel"], selectforeground="#ffffff", highlightbackground=pal["border"])
+    lb_ign.grid(row=6, column=0, columnspan=4, padx=4, pady=2, sticky="ew")
+    for d in app.config.get("carpetas_ignoradas", list()):
+        lb_ign.insert(tk.END, d)
+
+    def _quitar_dir_ign():
+        sel = lb_ign.curselection()
+        if not sel:
+            return
+        idx = sel[0]
+        val = lb_ign.get(idx)
+        lb_ign.delete(idx)
+        app.config["carpetas_ignoradas"] = [x for x in app.config.get("carpetas_ignoradas", list()) if x != val]
+
+    def _guardar_y_cerrar():
+        app.guardar_config_actual()
+        recargar_tabla(app)
+        win.destroy()
+
+    btn_row = ttk.Frame(frm)
+    btn_row.grid(row=7, column=0, columnspan=4, pady=(10, 0), sticky="ew")
+    ttk.Button(btn_row, text="Quitar directorio seleccionado", command=_quitar_dir_ign).pack(side=tk.LEFT)
+    ttk.Button(btn_row, text="✅ Guardar y Cerrar", command=_guardar_y_cerrar).pack(side=tk.RIGHT)

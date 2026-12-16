@@ -1,4 +1,6 @@
-﻿import concurrent.futures, csv, os, string, subprocess, threading, tkinter as tk
+﻿from updater import buscar_actualizaciones
+from ventanas_ui import abrir_ventana_configuracion
+import concurrent.futures, csv, os, string, subprocess, threading, tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 try:
@@ -13,6 +15,7 @@ from motor_ffmpeg import analizar_video_individual
 from ui_acciones import lanzar_ondas_hilo, lanzar_pegar_audio_hilo, lanzar_reanalisis_hilo, lanzar_recorte_hilo, lanzar_reparacion_profunda_hilo
 from ui_overlay import ToolTip, recargar_tabla
 from ui_tray import minimizar_a_tray
+from ui_tema import aplicar_tema
 from ventanas_ui import abrir_ventana_diagnostico
 
 class VideoAuditorApp:
@@ -29,6 +32,8 @@ class VideoAuditorApp:
         self.restaurar_estado_ui()
         asegurar_ffmpeg_en_path()
         self.root.after(300, lambda: verificar_o_descargar_ffmpeg(self))
+        if self.var_auto_update.get():
+            self.root.after(1500, lambda: buscar_actualizaciones(self, silencioso=True))
 
     def safe_after(self, ms, func):
         if self.stop_event.is_set(): return
@@ -58,41 +63,36 @@ class VideoAuditorApp:
         ttk.Button(b_rutas, text="+ Todos los Discos", command=self.agregar_todos_los_discos).pack(fill=tk.X, pady=2)
         ttk.Button(b_rutas, text="- Quitar", command=self.quitar_ruta).pack(fill=tk.X, pady=2)
 
-        f_ctrl = ttk.LabelFrame(top, text="Acciones", padding="6")
-        f_ctrl.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 8))
-        self.btn_iniciar = ttk.Button(f_ctrl, text="Iniciar / Reanudar", command=self.iniciar_escaneo)
-        self.btn_iniciar.pack(fill=tk.X, pady=1)
-        self.btn_detener = ttk.Button(f_ctrl, text="Pausar / Detener", command=self.detener_escaneo, state=tk.DISABLED)
-        self.btn_detener.pack(fill=tk.X, pady=1)
-        ttk.Button(f_ctrl, text="Reanalizar Selec.", command=self.reanalizar_seleccionado).pack(fill=tk.X, pady=1)
-        self.btn_reiniciar = ttk.Button(f_ctrl, text="Borrar Progreso", command=self.borrar_progreso)
-        self.btn_reiniciar.pack(fill=tk.X, pady=1)
-        ttk.Button(f_ctrl, text="Exportar CSV", command=self.exportar_csv).pack(fill=tk.X, pady=1)
-        ttk.Button(f_ctrl, text="Minimizar al Tray", command=lambda: minimizar_a_tray(self)).pack(fill=tk.X, pady=1)
-
-        f_par = ttk.LabelFrame(top, text="2. Configuracion", padding="8")
-        f_par.pack(side=tk.RIGHT, fill=tk.BOTH)
-        ttk.Label(f_par, text="Muestreo (%):").grid(row=0, column=0, padx=4, sticky="w")
-        self.var_porcentaje = tk.StringVar()
-        cb_pct = ttk.Combobox(f_par, textvariable=self.var_porcentaje, width=7, state="readonly", values=("Fast", "0", "5", "10", "20", "25", "50", "100"))
-        cb_pct.grid(row=0, column=1, padx=4)
-        ToolTip(cb_pct, "Modos de muestreo:\n• Fast: Solo cabecera, duración de pistas, principio (0%) y final (98%).\n• 0%: Solo cabecera y duración de audio/vídeo (sin decodificar).\n• 5% - 50%: Salta cada X% del vídeo revisando muestras intermedias.\n• 100%: Decodifica el vídeo completo de principio a fin (muy lento).")
-        ttk.Label(f_par, text="Segs/muestra:").grid(row=0, column=2, padx=4, sticky="w")
-        self.var_segundos = tk.StringVar()
-        ttk.Spinbox(f_par, from_=1, to=30, textvariable=self.var_segundos, width=5).grid(row=0, column=3, padx=4)
-        ttk.Label(f_par, text="GPU:").grid(row=1, column=0, padx=4, pady=4, sticky="w")
-        self.var_hwaccel = tk.StringVar()
-        ttk.Combobox(f_par, textvariable=self.var_hwaccel, width=10, state="readonly", values=("auto", "d3d11va", "vulkan", "cuda", "vaapi", "videotoolbox", "none")).grid(row=1, column=1, padx=4)
-        ttk.Label(f_par, text="Hilos:").grid(row=1, column=2, padx=4, sticky="w")
-        self.var_hilos = tk.StringVar()
-        ttk.Spinbox(f_par, from_=1, to=16, textvariable=self.var_hilos, width=5).grid(row=1, column=3, padx=4)
+        self.var_porcentaje = tk.StringVar(value="Fast")
+        self.var_segundos = tk.StringVar(value="2")
+        self.var_hwaccel = tk.StringVar(value="auto")
+        self.var_hilos = tk.StringVar(value=str(min(8, os.cpu_count() or 4)))
         self.var_ignorar_micro = tk.BooleanVar(value=True)
-        ttk.Checkbutton(f_par, text="Ignorar micro-errores imperceptibles (1 paquete/frame)", variable=self.var_ignorar_micro, command=lambda: (self.guardar_config_actual(), recargar_tabla(self))).grid(row=2, column=0, columnspan=4, padx=4, pady=2, sticky="w")
-        ttk.Label(f_par, text="Ignorar audio corto (<):").grid(row=3, column=0, columnspan=2, padx=4, pady=2, sticky="w")
         self.var_umbral_audio = tk.StringVar(value="0%")
-        cb_aud = ttk.Combobox(f_par, textvariable=self.var_umbral_audio, width=7, state="readonly", values=("0%", "5%", "10%", "15%", "20%"))
-        cb_aud.grid(row=3, column=2, padx=4, pady=2, sticky="w")
-        cb_aud.bind("<<ComboboxSelected>>", lambda e: (self.guardar_config_actual(), recargar_tabla(self)))
+        self.var_auto_update = tk.BooleanVar(value=True)
+        self.var_modo_oscuro = tk.BooleanVar(value=False)
+
+        f_ctrl = ttk.LabelFrame(top, text="2. Acciones", padding="8")
+        f_ctrl.pack(side=tk.RIGHT, fill=tk.Y, padx=(8, 0))
+        f_ctrl.columnconfigure(0, weight=1, uniform="act")
+        f_ctrl.columnconfigure(1, weight=1, uniform="act")
+
+        # Columna 1 (4 botones de escaneo/datos + Borrar Progreso abajo)
+        self.btn_iniciar = ttk.Button(f_ctrl, text="▶️ Iniciar / Reanudar", command=self.iniciar_escaneo)
+        self.btn_iniciar.grid(row=0, column=0, padx=3, pady=2, sticky="ew")
+        self.btn_detener = ttk.Button(f_ctrl, text="⏸️ Pausar / Detener", command=self.detener_escaneo, state=tk.DISABLED)
+        self.btn_detener.grid(row=1, column=0, padx=3, pady=2, sticky="ew")
+        ttk.Button(f_ctrl, text="🔄 Reanalizar Selec.", command=self.reanalizar_seleccionado).grid(row=2, column=0, padx=3, pady=2, sticky="ew")
+        ttk.Button(f_ctrl, text="📄 Exportar CSV", command=self.exportar_csv).grid(row=3, column=0, padx=3, pady=2, sticky="ew")
+        self.btn_reiniciar = ttk.Button(f_ctrl, text="🗑️ Borrar Progreso", command=self.borrar_progreso)
+        self.btn_reiniciar.grid(row=4, column=0, columnspan=2, padx=3, pady=(4, 1), sticky="ew")
+
+        # Columna 2 (4 botones de configuración y ventana)
+        ttk.Button(f_ctrl, text="⚙️ Configuración", command=lambda: abrir_ventana_configuracion(self)).grid(row=0, column=1, padx=3, pady=2, sticky="ew")
+        ttk.Button(f_ctrl, text="🌐 Buscar Actualizaciones", command=lambda: buscar_actualizaciones(self, silencioso=False)).grid(row=1, column=1, padx=3, pady=2, sticky="ew")
+        ttk.Button(f_ctrl, text="🗕 Minimizar al Tray", command=lambda: minimizar_a_tray(self)).grid(row=2, column=1, padx=3, pady=2, sticky="ew")
+        self.btn_tema = ttk.Button(f_ctrl, text="🌙 Modo Oscuro", command=self.alternar_modo_oscuro)
+        self.btn_tema.grid(row=3, column=1, padx=3, pady=2, sticky="ew")
 
         f_prog = ttk.Frame(main)
         f_prog.pack(fill=tk.X, pady=(0, 8))
@@ -159,6 +159,11 @@ class VideoAuditorApp:
         s = self.tree.selection()
         return self._ruta_fila(s[0]) if s else None
 
+    def alternar_modo_oscuro(self):
+        self.var_modo_oscuro.set(not self.var_modo_oscuro.get())
+        aplicar_tema(self)
+        self.guardar_config_actual()
+
     def restaurar_estado_ui(self):
         self.rutas = list(self.config.get("rutas", []))
         for r in self.rutas: self.listbox_rutas.insert(tk.END, r)
@@ -168,10 +173,13 @@ class VideoAuditorApp:
         self.var_hilos.set(str(self.config.get("hilos", 4)))
         self.var_ignorar_micro.set(bool(self.config.get("ignorar_microerrores", True)))
         self.var_umbral_audio.set(f"{int(self.config.get('umbral_audio_pct', 0))}%")
+        self.var_auto_update.set(bool(self.config.get("auto_update", True)))
+        self.var_modo_oscuro.set(bool(self.config.get("modo_oscuro", False)))
+        aplicar_tema(self)
         recargar_tabla(self)
 
     def guardar_config_actual(self):
-        self.config.update({"rutas": self.rutas, "porcentaje": self.var_porcentaje.get(), "segundos": int(self.var_segundos.get()), "hwaccel": self.var_hwaccel.get(), "hilos": int(self.var_hilos.get()), "ignorar_microerrores": bool(self.var_ignorar_micro.get()), "umbral_audio_pct": int(str(self.var_umbral_audio.get()).replace("%", "") or 0)})
+        self.config.update({"rutas": self.rutas, "porcentaje": self.var_porcentaje.get(), "segundos": int(self.var_segundos.get()), "hwaccel": self.var_hwaccel.get(), "hilos": int(self.var_hilos.get()), "ignorar_microerrores": bool(self.var_ignorar_micro.get()), "umbral_audio_pct": int(str(self.var_umbral_audio.get()).replace("%", "") or 0), "auto_update": bool(self.var_auto_update.get()), "modo_oscuro": bool(self.var_modo_oscuro.get())})
         self.db.guardar_config(self.config)
 
     def agregar_ruta(self):
@@ -218,7 +226,10 @@ class VideoAuditorApp:
     def borrar_progreso(self):
         if messagebox.askyesno("Confirmar", "Borrar historial?"):
             self.db.borrar_todo()
-            recargar_tabla(self)
+            self.var_auto_update.set(bool(self.config.get("auto_update", True)))
+        self.var_modo_oscuro.set(bool(self.config.get("modo_oscuro", False)))
+        aplicar_tema(self)
+        recargar_tabla(self)
 
     def _hilo_escaneo(self):
         prev = self.db.obtener_analizados()
@@ -329,6 +340,9 @@ class VideoAuditorApp:
                 actuales.append(d)
         self.config["carpetas_ignoradas"] = actuales
         self.guardar_config_actual()
+        self.var_auto_update.set(bool(self.config.get("auto_update", True)))
+        self.var_modo_oscuro.set(bool(self.config.get("modo_oscuro", False)))
+        aplicar_tema(self)
         recargar_tabla(self)
         self.var_estado.set(f"Directorio(s) ignorados: {len(dirs_nuevos)}")
 
