@@ -7,11 +7,12 @@ try:
 except ImportError:
     HAS_DND = False
 
-from config_db import EXTENSIONES, MICRO_ERRORES_AUDIO, GestorPersistencia, censurar_ruta
+from config_db import EXTENSIONES, MICRO_ERRORES_AUDIO, GestorPersistencia, censurar_ruta, formatear_tamano
 from ffmpeg_setup import asegurar_ffmpeg_en_path, ffmpeg_disponible, verificar_o_descargar_ffmpeg
 from motor_ffmpeg import analizar_video_individual
 from ui_acciones import lanzar_ondas_hilo, lanzar_pegar_audio_hilo, lanzar_reanalisis_hilo, lanzar_recorte_hilo, lanzar_reparacion_profunda_hilo
 from ui_overlay import recargar_tabla
+from ui_tray import minimizar_a_tray
 from ventanas_ui import abrir_ventana_diagnostico
 
 class VideoAuditorApp:
@@ -67,6 +68,7 @@ class VideoAuditorApp:
         self.btn_reiniciar = ttk.Button(f_ctrl, text="Borrar Progreso", command=self.borrar_progreso)
         self.btn_reiniciar.pack(fill=tk.X, pady=1)
         ttk.Button(f_ctrl, text="Exportar CSV", command=self.exportar_csv).pack(fill=tk.X, pady=1)
+        ttk.Button(f_ctrl, text="Minimizar al Tray", command=lambda: minimizar_a_tray(self)).pack(fill=tk.X, pady=1)
 
         f_par = ttk.LabelFrame(top, text="2. Configuracion", padding="8")
         f_par.pack(side=tk.RIGHT, fill=tk.BOTH)
@@ -78,7 +80,7 @@ class VideoAuditorApp:
         ttk.Spinbox(f_par, from_=1, to=30, textvariable=self.var_segundos, width=5).grid(row=0, column=3, padx=4)
         ttk.Label(f_par, text="GPU:").grid(row=1, column=0, padx=4, pady=4, sticky="w")
         self.var_hwaccel = tk.StringVar()
-        ttk.Combobox(f_par, textvariable=self.var_hwaccel, width=10, state="readonly", values=("auto", "cuda", "d3d11va", "vaapi", "videotoolbox", "none")).grid(row=1, column=1, padx=4)
+        ttk.Combobox(f_par, textvariable=self.var_hwaccel, width=10, state="readonly", values=("auto", "d3d11va", "vulkan", "cuda", "vaapi", "videotoolbox", "none")).grid(row=1, column=1, padx=4)
         ttk.Label(f_par, text="Hilos:").grid(row=1, column=2, padx=4, sticky="w")
         self.var_hilos = tk.StringVar()
         ttk.Spinbox(f_par, from_=1, to=16, textvariable=self.var_hilos, width=5).grid(row=1, column=3, padx=4)
@@ -94,10 +96,10 @@ class VideoAuditorApp:
 
         f_tab = ttk.LabelFrame(main, text="Archivos con problemas (Doble clic: abrir | Clic derecho: opciones)", padding="5")
         f_tab.pack(fill=tk.BOTH, expand=True)
-        self.tree = ttk.Treeview(f_tab, columns=("estado", "ruta", "detalle"), show="headings")
-        for col, txt, w in (("estado", "Estado", 130), ("ruta", "Ruta del Archivo", 440), ("detalle", "Detalle del Fallo", 420)):
-            self.tree.heading(col, text=txt)
-            self.tree.column(col, width=w, anchor="center" if col == "estado" else "w")
+        self.tree = ttk.Treeview(f_tab, columns=("estado", "tamano", "ruta", "detalle"), show="headings")
+        for col, txt, w in (("estado", "Estado", 120), ("tamano", "Tamaño", 95), ("ruta", "Ruta del Archivo", 410), ("detalle", "Detalle del Fallo", 380)):
+            self.tree.heading(col, text=txt, command=lambda c=col: self.ordenar_columna(c, False))
+            self.tree.column(col, width=w, anchor="center" if col == "estado" else ("e" if col == "tamano" else "w"))
         sy = ttk.Scrollbar(f_tab, orient=tk.VERTICAL, command=self.tree.yview)
         self.tree.configure(yscrollcommand=sy.set)
         self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
@@ -117,6 +119,24 @@ class VideoAuditorApp:
         self.menu.add_command(label="Reparar videos muy rotos (reconstruccion profunda)", command=lambda: lanzar_reparacion_profunda_hilo(self, [self._ruta_fila(i) for i in self.tree.selection()]))
         self.menu.add_command(label="Reanalizar seleccionado", command=self.reanalizar_seleccionado)
         self.menu.add_command(label="Ignorar archivo(s)", command=self.ignorar_seleccionado)
+
+    def ordenar_columna(self, col, reverso):
+        def _clave(iid):
+            if col == "tamano":
+                txt = self.tree.set(iid, col)
+                try:
+                    num, unit = txt.split()
+                    mult = {"B": 1, "KB": 1024, "MB": 1024**2, "GB": 1024**3}.get(unit, 1)
+                    return float(num) * mult
+                except Exception:
+                    return -1.0
+            return self.tree.set(iid, col).lower()
+
+        items = [( _clave(iid), iid ) for iid in self.tree.get_children("")]
+        items.sort(reverse=reverso)
+        for idx, (_, iid) in enumerate(items):
+            self.tree.move(iid, "", idx)
+        self.tree.heading(col, command=lambda: self.ordenar_columna(col, not reverso))
 
     def _ruta_fila(self, iid):
         return os.path.normpath(self.rutas_reales_tree.get(iid, self.tree.item(iid, "values")[1]))
@@ -228,7 +248,7 @@ class VideoAuditorApp:
                 comp += 1
                 if est not in ("OK", "IGNORADO"):
                     err += 1
-                    self.safe_after(0, lambda e=est, r=r_res, d=det: self.rutas_reales_tree.update({self.tree.insert("", 0, values=(e, censurar_ruta(r), d)): r}))
+                    self.safe_after(0, lambda e=est, r=r_res, d=det: self.rutas_reales_tree.update({self.tree.insert("", 0, values=(e, formatear_tamano(t_res), censurar_ruta(r), d)): r}))
 
                 txt_estado = f"Analizando: {comp} / {len(pend)} (Analizados {analizados_base}) | Fallos nuevos {err} | Fallos viejos {fallos_viejos} | Ignorados {ignorados_tot}"
                 self.safe_after(0, lambda c=comp, t=txt_estado: (self.progress.config(value=c), self.var_estado.set(t)))
@@ -269,13 +289,13 @@ class VideoAuditorApp:
             self.tree.delete(iid)
 
     def exportar_csv(self):
-        filas = [(v[1], censurar_ruta(k), v[2]) for k, v in self.db.obtener_analizados().items() if v[1] not in ("OK", "IGNORADO")]
+        filas = [(v[1], formatear_tamano(v[0]), censurar_ruta(k), v[2]) for k, v in self.db.obtener_analizados().items() if v[1] not in ("OK", "IGNORADO")]
         if not filas: return
         d = filedialog.asksaveasfilename(defaultextension=".csv", filetypes=[("CSV", "*.csv")], initialfile="reporte.csv")
         if d:
             with open(d, "w", newline="", encoding="utf-8-sig") as f:
                 w = csv.writer(f, delimiter=";")
-                w.writerow(["Estado", "Ruta", "Detalle"])
+                w.writerow(["Estado", "Tamaño", "Ruta", "Detalle"])
                 w.writerows(filas)
 
 if __name__ == "__main__":

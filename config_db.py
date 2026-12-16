@@ -154,3 +154,14 @@ class GestorPersistencia:
         with self.db_lock, sqlite3.connect(DB_FILE) as conn:
             conn.execute("DELETE FROM archivos_analizados")
             conn.commit()
+
+def formatear_tamano(tam_bytes):
+    if tam_bytes is None or tam_bytes < 0:
+        return "N/A"
+    if tam_bytes >= 1024 ** 3:
+        return f"{tam_bytes / (1024 ** 3):.2f} GB"
+    if tam_bytes >= 1024 ** 2:
+        return f"{tam_bytes / (1024 ** 2):.1f} MB"
+    if tam_bytes >= 1024:
+        return f"{tam_bytes / 1024:.0f} KB"
+    return f"{tam_bytes} B"
