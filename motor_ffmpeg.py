@@ -170,8 +170,8 @@ def analizar_video_individual(ruta_video, tamano, paso_pct, seg_muestra, hwaccel
 
                 lineas_reales = [l for l in (res_ff.stderr or "").splitlines() if l.strip() and not any(fp in l for fp in ignorados)]
                 if lineas_reales and inicio_seg > 10 and any(k in lineas_reales[0].lower() for k in ("top block unavailable", "gray chroma", "concealing", "error while decoding mb", "cabac")):
-                    cmd_recheck = ["ffmpeg", "-v", "error", "-i", ruta_video, "-ss", f"{max(0, inicio_seg - 5):.2f}", "-t", str(seg_muestra + 5), "-f", "null", "-"]
-                    res_rc = subprocess.run(cmd_recheck, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, creationflags=subprocess_flags())
+                    cmd_recheck = ["ffmpeg", "-v", "fatal", "-ss", f"{max(0, inicio_seg - 25):.2f}", "-i", ruta_video, "-t", str(seg_muestra + 25), "-map", "0:v:0", "-f", "null", "-"]
+                    res_rc = subprocess.run(cmd_recheck, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, creationflags=subprocess_flags())
                     lineas_reales = [l for l in (res_rc.stderr or "").splitlines() if l.strip() and not any(fp in l for fp in ignorados)]
 
                 if lineas_reales:
@@ -209,7 +209,7 @@ def analizar_video_individual(ruta_video, tamano, paso_pct, seg_muestra, hwaccel
 def preparar_datos_ondas(videos, ignorar_micro, cb_progreso=None):
     resultados_por_video = []
     temp_dir = tempfile.gettempdir()
-    ancho_w = 1160
+    ancho_w = 2400
 
     for idx, vid in enumerate(videos):
         nombre = os.path.basename(vid)

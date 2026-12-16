@@ -1,7 +1,7 @@
 ﻿import os
 import tkinter as tk
 from tkinter import ttk
-from config_db import MICRO_ERRORES_AUDIO, censurar_ruta
+from config_db import MICRO_ERRORES_AUDIO, censurar_ruta, formatear_tamano
 
 def mostrar_overlay(app, titulo, subtitulo="Por favor espera..."):
     def _show():
@@ -45,11 +45,11 @@ def recargar_tabla(app):
     ignorar = app.var_ignorar_micro.get()
     errores = 0
     for ruta, datos_reg in analizados.items():
-        estado, detalle = datos_reg[1], datos_reg[2]
+        tam_b, estado, detalle = datos_reg[0], datos_reg[1], datos_reg[2]
         if estado not in ("OK", "IGNORADO"):
             if ignorar and any(m in detalle for m in MICRO_ERRORES_AUDIO):
                 continue
-            iid = app.tree.insert("", tk.END, values=(estado, censurar_ruta(ruta), detalle))
+            iid = app.tree.insert("", tk.END, values=(estado, formatear_tamano(tam_b), censurar_ruta(ruta), detalle))
             app.rutas_reales_tree[iid] = ruta
             errores += 1
     if analizados:

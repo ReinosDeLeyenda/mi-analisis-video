@@ -1,202 +1,202 @@
-﻿import json
-import os
-import re
-import subprocess
-import threading
-import tkinter as tk
+﻿import json, os, re, subprocess, threading, tkinter as tk
 from tkinter import ttk
+from PIL import Image, ImageTk
 from config_db import censurar_ruta
 from motor_ffmpeg import subprocess_flags
 
 def abrir_ventana_ondas(app, resultados_por_video, ancho_w):
-    if not resultados_por_video:
-        return
+    if not resultados_por_video: return
     win = tk.Toplevel(app.root)
-    win.title("Gráfica de Ondas por Pista de Audio")
-    win.geometry("1220x680")
-
+    win.title("Gráfica de Ondas (Rueda ratón: Zoom | Arrastrar: Mover | Doble clic: 1x)")
+    win.geometry("1220x700")
+    win.minsize(700, 450)
     notebook = ttk.Notebook(win)
     notebook.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
 
     for vid, nombre, duracion_seg, pistas_render, saltos_vid in resultados_por_video:
         tab = ttk.Frame(notebook, padding="8")
         notebook.add(tab, text=nombre[:28])
-
         header_tab = ttk.Frame(tab)
         header_tab.pack(fill=tk.X, pady=(0, 6))
         ttk.Label(header_tab, text=f"Archivo: {censurar_ruta(vid)}", font=("Segoe UI", 9, "bold")).pack(side=tk.TOP, anchor="w", pady=(0, 4))
-
         if not pistas_render:
             ttk.Label(tab, text="⚠️ Este archivo no contiene pistas de audio.", foreground="red").pack(expand=True)
             continue
 
+        estado_vista = {"zoom": 1.0, "offset_x": 0.0, "drag_x": 0, "canvases": list()}
+        btn_bar = ttk.Frame(header_tab)
+        btn_bar.pack(fill=tk.X)
+        lbl_zoom = ttk.Label(btn_bar, text="Zoom: 1.0x", font=("Segoe UI", 8, "bold"), foreground="#1f77b4")
+        lbl_zoom.pack(side=tk.LEFT, padx=(0, 8))
+
+        def _reset_zoom(st=estado_vista, lbl=lbl_zoom):
+            st["zoom"], st["offset_x"] = 1.0, 0.0
+            lbl.config(text="Zoom: 1.0x")
+            _redibujar_todas(st)
+
+        ttk.Button(btn_bar, text="🔍 Resetear Zoom (1x)", command=_reset_zoom).pack(side=tk.LEFT, padx=(0, 6))
         durs_validas = [p["dur_pista"] for p in pistas_render if p["dur_pista"] > 0]
         if durs_validas and duracion_seg > 0 and max(durs_validas) < (duracion_seg - 10):
             fin_real = max(durs_validas)
-            ttk.Button(
-                header_tab,
-                text=f"✂️ Recortar vídeo sobrante en {int(fin_real//60)}:{int(fin_real%60):02d}",
-                command=lambda v=vid: app.iniciar_recortar_video([v])
-            ).pack(side=tk.LEFT, padx=(0, 6))
-
+            ttk.Button(btn_bar, text=f"✂️ Recortar vídeo sobrante en {int(fin_real//60)}:{int(fin_real%60):02d}", command=lambda v=vid: app.iniciar_recortar_video([v])).pack(side=tk.LEFT, padx=(0, 6))
         if len(pistas_render) >= 2:
-            dur_p1 = pistas_render[0]["dur_pista"]
-            dur_p2 = pistas_render[1]["dur_pista"]
+            dur_p1, dur_p2 = pistas_render[0]["dur_pista"], pistas_render[1]["dur_pista"]
             if 0 < dur_p1 < (max(duracion_seg, dur_p2) - 3):
-                ttk.Button(
-                    header_tab,
-                    text=f"🩹 Rellenar Pista 1 desde {int(dur_p1//60)}:{int(dur_p1%60):02d} con Pista 2",
-                    command=lambda v=vid: app.iniciar_pegar_audio(v)
-                ).pack(side=tk.LEFT, padx=(0, 6))
+                ttk.Button(btn_bar, text=f"🩹 Rellenar Pista 1 desde {int(dur_p1//60)}:{int(dur_p1%60):02d} con Pista 2", command=lambda v=vid: app.iniciar_pegar_audio(v)).pack(side=tk.LEFT, padx=(0, 6))
             elif 0 < dur_p2 < (max(duracion_seg, dur_p1) - 3):
-                ttk.Button(
-                    header_tab,
-                    text=f"🩹 Rellenar Pista 2 desde {int(dur_p2//60)}:{int(dur_p2%60):02d} con Pista 1",
-                    command=lambda v=vid: app.iniciar_pegar_audio(v)
-                ).pack(side=tk.LEFT, padx=(0, 6))
+                ttk.Button(btn_bar, text=f"🩹 Rellenar Pista 2 desde {int(dur_p2//60)}:{int(dur_p2%60):02d} con Pista 1", command=lambda v=vid: app.iniciar_pegar_audio(v)).pack(side=tk.LEFT, padx=(0, 6))
 
-        for p in pistas_render:
-            a_idx = p["a_idx"]
-            alto_pista = p["alto_pista"]
-            ttk.Label(tab, text=f"Pista Audio #{a_idx + 1} [{p['idioma']} - {p['codec']}]:", font=("Segoe UI", 8, "bold")).pack(anchor="w", pady=(4, 0))
+        def _redibujar_todas(st):
+            for item_c in st["canvases"]:
+                canvas, pil_img, p = item_c["canvas"], item_c["pil_img"], item_c["pista"]
+                alto_p = p["alto_pista"]
+                w_disp = max(200, canvas.winfo_width() - 20)
+                if w_disp <= 200: w_disp = max(200, win.winfo_width() - 50)
+                zoom = st["zoom"]
+                w_total = max(w_disp, int(w_disp * zoom))
+                st["offset_x"] = max(0.0, min(st["offset_x"], max(0.0, float(w_total - w_disp))))
+                off_x = st["offset_x"]
+                canvas.delete("all")
+                y_eje = alto_p + 8
 
-            if p["img_path"]:
-                foto = tk.PhotoImage(file=p["img_path"])
-                app.ondas_imagenes.append(foto)
+                if pil_img is not None:
+                    ratio_pista = (p["dur_pista"] / duracion_seg) if (p["es_corta"] and duracion_seg > 0) else 1.0
+                    w_onda_full = max(10, int(w_total * ratio_pista))
+                    orig_w, orig_h = pil_img.size
+                    vis_ini, vis_fin = max(0.0, off_x), min(float(w_onda_full), off_x + w_disp)
+                    if vis_fin > vis_ini:
+                        crop_x1 = int((vis_ini / w_onda_full) * orig_w)
+                        crop_x2 = max(crop_x1 + 1, int((vis_fin / w_onda_full) * orig_w))
+                        sub_pil = pil_img.crop((crop_x1, 0, min(orig_w, crop_x2), orig_h))
+                        tk_img = ImageTk.PhotoImage(sub_pil.resize((max(1, int(vis_fin - vis_ini)), alto_p), Image.Resampling.BILINEAR))
+                        item_c["tk_ref"] = tk_img
+                        canvas.create_image(10 + int(vis_ini - off_x), 4, anchor="nw", image=tk_img)
 
-                canvas = tk.Canvas(tab, width=ancho_w + 20, height=alto_pista + 38, bg="#f0f0f0", highlightthickness=0)
-                canvas.pack(pady=(0, 4))
-                canvas.create_image(10, 4, anchor="nw", image=foto)
-
-                y_eje = alto_pista + 8
-                canvas.create_line(10, y_eje, 10 + ancho_w, y_eje, fill="#333333", width=1.5)
-
+                canvas.create_line(10, y_eje, 10 + w_disp, y_eje, fill="#333333", width=1.5)
                 if duracion_seg > 0:
                     if p["es_corta"]:
-                        x_corte = 10 + max(20, int(ancho_w * (p["dur_pista"] / duracion_seg)))
-                        canvas.create_line(x_corte, 4, x_corte, y_eje, fill="red", width=2)
-                        canvas.create_text(x_corte + 4, 14, text=f"FIN AUDIO ({int(p['dur_pista']//60)}:{int(p['dur_pista']%60):02d})", anchor="nw", fill="red", font=("Segoe UI", 8, "bold"))
-
-                    if a_idx == 0:
+                        x_corte = 10 + (p["dur_pista"] / duracion_seg) * w_total - off_x
+                        if 10 <= x_corte <= 10 + w_disp:
+                            canvas.create_line(x_corte, 4, x_corte, y_eje, fill="red", width=2)
+                            canvas.create_text(x_corte + 4, 14, text=f"FIN AUDIO ({int(p['dur_pista']//60)}:{int(p['dur_pista']%60):02d})", anchor="nw", fill="red", font=("Segoe UI", 8, "bold"))
+                    if p["a_idx"] == 0:
                         for t_ini, t_fin, diff in saltos_vid:
-                            x_s = 10 + (t_ini / duracion_seg) * ancho_w
-                            canvas.create_line(x_s, 4, x_s, y_eje, fill="#ff8c00", width=2, dash=(4, 2))
-                            m1, s1 = divmod(int(t_ini), 60)
-                            m2, s2 = divmod(int(t_fin), 60)
-                            canvas.create_text(x_s + 4, 28, text=f"SALTO {m1}:{s1:02d}->{m2}:{s2:02d}", anchor="nw", fill="#d96b00", font=("Segoe UI", 8, "bold"))
-
+                            x_s = 10 + (t_ini / duracion_seg) * w_total - off_x
+                            if 10 <= x_s <= 10 + w_disp:
+                                canvas.create_line(x_s, 4, x_s, y_eje, fill="#ff8c00", width=2, dash=(4, 2))
+                                canvas.create_text(x_s + 4, 28, text=f"SALTO {int(t_ini//60)}:{int(t_ini%60):02d}->{int(t_fin//60)}:{int(t_fin%60):02d}", anchor="nw", fill="#d96b00", font=("Segoe UI", 8, "bold"))
                     for t_err in p["tiempos_fallo"]:
-                        x_err = 10 + (t_err / duracion_seg) * ancho_w
-                        canvas.create_line(x_err, 4, x_err, y_eje, fill="red", width=2)
+                        x_err = 10 + (t_err / duracion_seg) * w_total - off_x
+                        if 10 <= x_err <= 10 + w_disp: canvas.create_line(x_err, 4, x_err, y_eje, fill="red", width=2)
 
-                    total_min = int(duracion_seg // 60)
-                    paso_min = 1 if total_min <= 20 else (2 if total_min <= 45 else (5 if total_min <= 120 else 10))
-                    for m in range(0, total_min + 1):
-                        x = 10 + ((m * 60) / duracion_seg) * ancho_w
-                        if x > 10 + ancho_w - 42:
-                            break
-                        if m % paso_min == 0:
-                            canvas.create_line(x, y_eje, x, y_eje + 7, fill="#111111", width=1.5)
-                            canvas.create_text(x, y_eje + 16, text=f"{m}m", font=("Segoe UI", 8, "bold"), fill="#111111")
-                        else:
-                            canvas.create_line(x, y_eje, x, y_eje + 4, fill="#777777", width=1)
-                    min_f, seg_f = divmod(int(duracion_seg), 60)
-                    canvas.create_line(10 + ancho_w, y_eje, 10 + ancho_w, y_eje + 7, fill="#b22222", width=1.5)
-                    canvas.create_text(10 + ancho_w, y_eje + 16, text=f"{min_f}:{seg_f:02d}", font=("Segoe UI", 8, "bold"), fill="#b22222", anchor="e")
+                    seg_vis = duracion_seg / zoom
+                    paso_seg = 5 if seg_vis <= 90 else (15 if seg_vis <= 300 else (60 if seg_vis <= 900 else (120 if seg_vis <= 2700 else 300)))
+                    t_curr = int(((off_x / w_total) * duracion_seg) // paso_seg) * paso_seg
+                    t_fin_vis = ((off_x + w_disp) / w_total) * duracion_seg
+                    while t_curr <= t_fin_vis:
+                        x_tick = 10 + (t_curr / duracion_seg) * w_total - off_x
+                        if 10 <= x_tick <= 10 + w_disp - 35:
+                            canvas.create_line(x_tick, y_eje, x_tick, y_eje + 7, fill="#111111", width=1.5)
+                            mm, ss = divmod(int(t_curr), 60)
+                            canvas.create_text(x_tick, y_eje + 16, text=f"{mm}m" if paso_seg >= 60 else f"{mm}:{ss:02d}", font=("Segoe UI", 8, "bold"), fill="#111111")
+                        t_curr += paso_seg
+                    x_fin_tot = 10 + w_total - off_x
+                    if 10 <= x_fin_tot <= 10 + w_disp + 2:
+                        min_f, seg_f = divmod(int(duracion_seg), 60)
+                        canvas.create_line(min(10 + w_disp, x_fin_tot), y_eje, min(10 + w_disp, x_fin_tot), y_eje + 7, fill="#b22222", width=1.5)
+                        canvas.create_text(min(10 + w_disp, x_fin_tot), y_eje + 16, text=f"{min_f}:{seg_f:02d}", font=("Segoe UI", 8, "bold"), fill="#b22222", anchor="e")
+
+        def _al_rueda_raton(event, st=estado_vista, lbl=lbl_zoom):
+            w_disp = max(200, event.widget.winfo_width() - 20)
+            mouse_x = max(0.0, min(float(w_disp), float(event.x - 10)))
+            zoom_ant = st["zoom"]
+            zoom_nuevo = max(1.0, min(30.0, zoom_ant * (1.35 if event.delta > 0 else (1.0 / 1.35))))
+            if abs(zoom_nuevo - zoom_ant) < 0.01: return
+            st["offset_x"] = ((st["offset_x"] + mouse_x) / (w_disp * zoom_ant)) * (w_disp * zoom_nuevo) - mouse_x
+            st["zoom"] = zoom_nuevo
+            lbl.config(text=f"Zoom: {zoom_nuevo:.1f}x")
+            _redibujar_todas(st)
+
+        def _al_clic_arrastre(event, st=estado_vista): st["drag_x"] = event.x
+        def _al_mover_arrastre(event, st=estado_vista):
+            if st["zoom"] <= 1.0: return
+            st["offset_x"] -= (event.x - st["drag_x"])
+            st["drag_x"] = event.x
+            _redibujar_todas(st)
+
+        for p in pistas_render:
+            a_idx, alto_pista = p["a_idx"], p["alto_pista"]
+            ttk.Label(tab, text=f"Pista Audio #{a_idx + 1} [{p['idioma']} - {p['codec']}]:", font=("Segoe UI", 8, "bold")).pack(anchor="w", pady=(4, 0))
+            if p["img_path"] and os.path.exists(p["img_path"]):
+                pil_img = Image.open(p["img_path"]).convert("RGBA")
+                canvas = tk.Canvas(tab, height=alto_pista + 38, bg="#f0f0f0", highlightthickness=0, cursor="sb_h_double_arrow")
+                canvas.pack(fill=tk.X, expand=False, pady=(0, 4))
+                canvas.bind("<Enter>", lambda e: e.widget.focus_set())
+                canvas.bind("<MouseWheel>", _al_rueda_raton)
+                canvas.bind("<ButtonPress-1>", _al_clic_arrastre)
+                canvas.bind("<B1-Motion>", _al_mover_arrastre)
+                canvas.bind("<Double-Button-1>", lambda e, st=estado_vista, lbl=lbl_zoom: _reset_zoom(st, lbl))
+                canvas.bind("<Configure>", lambda e, st=estado_vista: _redibujar_todas(st))
+                estado_vista["canvases"].append({"canvas": canvas, "pil_img": pil_img, "pista": p, "tk_ref": None})
             else:
                 ttk.Label(tab, text=f"❌ Pista Audio #{a_idx + 1} [{p['idioma']}] corrupta o ilegible.", foreground="red").pack(anchor="w")
+
+        tab.bind("<Configure>", lambda e, st=estado_vista: _redibujar_todas(st))
+        win.after(80, lambda st=estado_vista: _redibujar_todas(st))
 
 def abrir_ventana_diagnostico(root, ruta):
     win = tk.Toplevel(root)
     win.title(f"🔍 Análisis Profundo - {os.path.basename(ruta)}")
     win.geometry("820x520")
-
     top_f = ttk.Frame(win, padding="8")
     top_f.pack(fill=tk.X)
     ttk.Label(top_f, text=f"Archivo: {censurar_ruta(ruta)}", font=("Segoe UI", 9, "bold")).pack(side=tk.LEFT)
-
     pb = ttk.Progressbar(win, mode="indeterminate")
     pb.pack(fill=tk.X, padx=8, pady=(0, 6))
     pb.start(15)
-
     txt_frame = ttk.Frame(win, padding="8")
     txt_frame.pack(fill=tk.BOTH, expand=True)
-
     txt = tk.Text(txt_frame, wrap=tk.WORD, font=("Consolas", 9))
     scroll = ttk.Scrollbar(txt_frame, orient=tk.VERTICAL, command=txt.yview)
     txt.configure(yscrollcommand=scroll.set)
     txt.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
     scroll.pack(side=tk.RIGHT, fill=tk.Y)
-
     txt.insert(tk.END, "Ejecutando decodificación completa de principio a fin (100%) con FFmpeg...\nPor favor espera unos segundos...\n\n")
-
     btn_f = ttk.Frame(win, padding="8")
     btn_f.pack(fill=tk.X)
-    ttk.Button(btn_f, text="📋 Copiar informe", command=lambda: (root.clipboard_clear(), root.clipboard_append(txt.get("1.0", tk.END)))).pack(side=tk.RIGHT)
+    ttk.Button(btn_f, text="📋 Copiar informe", command=lambda: (root.clipboard_clear(), root.clipboard_append(f"Archivo: {os.path.basename(ruta)}\nRuta: {censurar_ruta(ruta)}\n\n" + txt.get("1.0", tk.END)))).pack(side=tk.RIGHT)
 
     def _worker():
-        cmd_p = ["ffprobe", "-v", "error", "-show_entries", "format=format_name,duration,bit_rate:stream=index,codec_type,codec_name,width,height,r_frame_rate,channels,sample_rate:stream_tags=language,title,DURATION", "-of", "json", ruta]
-        res_p = subprocess.run(cmd_p, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, creationflags=subprocess_flags())
+        res_p = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=format_name,duration,bit_rate:stream=index,codec_type,codec_name,width,height,r_frame_rate,channels,sample_rate:stream_tags=language,title,DURATION", "-of", "json", ruta], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, creationflags=subprocess_flags())
         info_json = json.loads(res_p.stdout or "{}")
-
-        cmd_f = ["ffmpeg", "-v", "warning", "-stats", "-stats_period", "0.5", "-i", ruta, "-f", "null", "-"]
-        res_f = subprocess.run(cmd_f, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600, creationflags=subprocess_flags())
-
-        ultimo_t = 0.0
-        eventos = []
+        res_f = subprocess.run(["ffmpeg", "-v", "warning", "-stats", "-stats_period", "0.5", "-i", ruta, "-f", "null", "-"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600, creationflags=subprocess_flags())
+        ultimo_t, eventos = 0.0, list()
         for linea in (res_f.stderr or "").splitlines():
             m_t = re.search(r"time=(\d+):(\d+):(\d+\.\d+)", linea)
-            if m_t:
-                ultimo_t = int(m_t.group(1))*3600 + int(m_t.group(2))*60 + float(m_t.group(3))
+            if m_t: ultimo_t = int(m_t.group(1))*3600 + int(m_t.group(2))*60 + float(m_t.group(3))
             elif linea.strip() and not linea.startswith("frame=") and not linea.startswith("size=") and "Discarding stream metadata" not in linea:
-                m_min, m_seg = divmod(int(ultimo_t), 60)
-                eventos.append((ultimo_t, f"[{m_min:02d}:{m_seg:02d}] {linea.strip()}"))
-
-        lineas_out = ["=== RESUMEN DEL DIAGNÓSTICO ==="]
+                eventos.append((ultimo_t, f"[{int(ultimo_t)//60:02d}:{int(ultimo_t)%60:02d}] {linea.strip()}"))
         fmt = info_json.get("format", {})
         dur_tot = float(fmt.get("duration", 0))
-        lineas_out.append(f"Contenedor: {fmt.get('format_name', 'N/A')} | Duración: {int(dur_tot//60)}:{int(dur_tot%60):02d} | Bitrate: {int(int(fmt.get('bit_rate', 0))/1000)} kbps")
-
-        for s in info_json.get("streams", []):
-            idx = s.get("index")
-            ctype = s.get("codec_type", "").upper()
-            cname = s.get("codec_name", "")
-            tags = s.get("tags", {})
-            lang = tags.get("language", "")
-            if ctype == "VIDEO":
-                lineas_out.append(f"  Stream #{idx} [VIDEO]: {cname} {s.get('width')}x{s.get('height')} @ {s.get('r_frame_rate')} fps")
-            elif ctype == "AUDIO":
-                lineas_out.append(f"  Stream #{idx} [AUDIO {lang}]: {cname} ({s.get('channels')} ch, {s.get('sample_rate')} Hz) | Tag DURATION: {tags.get('DURATION', 'N/A')}")
-
+        lineas_out = ["=== RESUMEN DEL DIAGNÓSTICO ===", f"Contenedor: {fmt.get('format_name', 'N/A')} | Duración: {int(dur_tot//60)}:{int(dur_tot%60):02d} | Bitrate: {int(int(fmt.get('bit_rate', 0))/1000)} kbps"]
+        for s in info_json.get("streams", list()):
+            idx, ctype, cname, tags = s.get("index"), s.get("codec_type", "").upper(), s.get("codec_name", ""), s.get("tags", {})
+            if ctype == "VIDEO": lineas_out.append(f"  Stream #{idx} [VIDEO]: {cname} {s.get('width')}x{s.get('height')} @ {s.get('r_frame_rate')} fps")
+            elif ctype == "AUDIO": lineas_out.append(f"  Stream #{idx} [AUDIO {tags.get('language', '')}]: {cname} ({s.get('channels')} ch, {s.get('sample_rate')} Hz) | Tag DURATION: {tags.get('DURATION', 'N/A')}")
         lineas_out.append("")
         if not eventos:
             lineas_out.append("✅ RESULTADO: 0 errores ni advertencias en toda la decodificación de principio a fin. El archivo está 100% sano.")
         else:
-            t_min = min(e[0] for e in eventos)
-            t_max = max(e[0] for e in eventos)
+            t_min, t_max = min(e[0] for e in eventos), max(e[0] for e in eventos)
             span = t_max - t_min
-            lineas_out.append(f"⚠️ TOTAL DE AVISOS DETECTADOS: {len(eventos)}")
-            lineas_out.append(f"⏱️ RANGO TEMPORAL AFECTADO: Desde {int(t_min//60):02d}:{int(t_min%60):02d} hasta {int(t_max//60):02d}:{int(t_max%60):02d} (duración del tramo: {span:.1f}s)")
-            if span <= 2.0 or len(eventos) <= 10:
-                lineas_out.append("💡 DIAGNÓSTICO: Fallo puntual aislado (< 2 segundos). Suele ser un micro-artefacto imperceptible o de cabecera.")
-            else:
-                lineas_out.append("💡 DIAGNÓSTICO: Errores recurrentes o prolongados a lo largo del archivo.")
+            lineas_out.extend([f"⚠️ TOTAL DE AVISOS DETECTADOS: {len(eventos)}", f"⏱️ RANGO TEMPORAL AFECTADO: Desde {int(t_min//60):02d}:{int(t_min%60):02d} hasta {int(t_max//60):02d}:{int(t_max%60):02d} (duración del tramo: {span:.1f}s)"])
+            lineas_out.append("💡 DIAGNÓSTICO: Fallo puntual aislado (< 2 segundos). Suele ser un micro-artefacto imperceptible o de cabecera." if (span <= 2.0 or len(eventos) <= 10) else "💡 DIAGNÓSTICO: Errores recurrentes o prolongados a lo largo del archivo.")
             lineas_out.append("\n=== DETALLE CRONOLÓGICO ===")
-            for _, txt_ev in eventos[:200]:
-                lineas_out.append(txt_ev)
-            if len(eventos) > 200:
-                lineas_out.append(f"... y {len(eventos) - 200} líneas más.")
-
+            lineas_out.extend([txt_ev for _, txt_ev in eventos[:200]])
+            if len(eventos) > 200: lineas_out.append(f"... y {len(eventos) - 200} líneas más.")
         reporte_final = "\n".join(lineas_out)
-
         def _mostrar():
-            if not win.winfo_exists():
-                return
-            pb.stop()
-            pb.pack_forget()
-            txt.delete("1.0", tk.END)
-            txt.insert(tk.END, reporte_final)
-
+            if not win.winfo_exists(): return
+            pb.stop(); pb.pack_forget(); txt.delete("1.0", tk.END); txt.insert(tk.END, reporte_final)
         root.after(0, _mostrar)
-
     threading.Thread(target=_worker, daemon=True).start()
