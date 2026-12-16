@@ -117,6 +117,7 @@ class VideoAuditorApp:
         self.menu = tk.Menu(self.root, tearoff=0)
         self.menu.add_command(label="Abrir ubicacion", command=self.abrir_ubicacion)
         self.menu.add_command(label="Reproducir video", command=lambda: self.abrir_video_seleccionado(None))
+        self.menu.add_command(label="Copiar problema(s) al portapapeles", command=self.copiar_problemas_seleccionados)
         self.menu.add_separator()
         self.menu.add_command(label="Ver grafica de ondas", command=lambda: lanzar_ondas_hilo(self, [self._ruta_sel()]) if self._ruta_sel() else None)
         self.menu.add_command(label="Analisis profundo", command=lambda: abrir_ventana_diagnostico(self.root, self._ruta_sel()) if self._ruta_sel() else None)
@@ -279,6 +280,17 @@ class VideoAuditorApp:
         if f:
             if f not in self.tree.selection(): self.tree.selection_set(f)
             self.menu.tk_popup(ev.x_root, ev.y_root)
+
+    def copiar_problemas_seleccionados(self):
+        sel = self.tree.selection()
+        if not sel: return
+        lineas = []
+        for iid in sel:
+            vals = self.tree.item(iid, 'values')
+            lineas.append(' | '.join(str(v) for v in vals))
+        self.root.clipboard_clear()
+        self.root.clipboard_append('\n'.join(lineas))
+        self.var_estado.set(f'Copiado(s) {len(lineas)} problema(s) al portapapeles.')
 
     def abrir_ubicacion(self):
         r = self._ruta_sel()
