@@ -127,11 +127,11 @@ def analizar_video_individual(ruta_video, tamano, paso_pct, seg_muestra, hwaccel
                 else:
                     for lang, dur_a in audios_info:
                         if dur_a > 0 and (duracion - dur_a) > 120:
-                            problemas.append(f"Audio [{lang}] incompleto ({int(dur_a//60)}:{int(dur_a%60):02d} vs vídeo {int(duracion//60)}:{int(duracion%60):02d})")
+                            pct_f = ((duracion - dur_a) / duracion) * 100.0; problemas.append(f"Audio [{lang}] incompleto (-{pct_f:.1f}%, {int(dur_a//60)}:{int(dur_a%60):02d} vs vídeo {int(duracion//60)}:{int(duracion%60):02d})")
             else:
                 for lang, dur_a in audios_info:
                     if dur_a > 0 and (duracion - dur_a) > 120:
-                        problemas.append(f"Audio [{lang}] incompleto ({int(dur_a//60)}:{int(dur_a%60):02d} vs vídeo {int(duracion//60)}:{int(duracion%60):02d})")
+                        pct_f = ((duracion - dur_a) / duracion) * 100.0; problemas.append(f"Audio [{lang}] incompleto (-{pct_f:.1f}%, {int(dur_a//60)}:{int(dur_a%60):02d} vs vídeo {int(duracion//60)}:{int(duracion%60):02d})")
 
     if not tiene_audio:
         problemas.append("Sin pista de audio")
@@ -140,7 +140,7 @@ def analizar_video_individual(ruta_video, tamano, paso_pct, seg_muestra, hwaccel
         return ruta_video, tamano, "ERROR_DURACION", " | ".join(problemas)
     ignorados = FALSOS_POSITIVOS + (MICRO_ERRORES_AUDIO if ignorar_micro else ())
 
-    es_turbo = (str(paso_pct).lower().startswith("turbo") or paso_pct == -1)
+    es_turbo = (str(paso_pct).lower() in ("fast", "turbo") or paso_pct == -1)
     if (es_turbo or paso_pct > 0) and tiene_video:
         if es_turbo:
             puntos = [0, 98]

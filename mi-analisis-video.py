@@ -7,11 +7,11 @@ try:
 except ImportError:
     HAS_DND = False
 
-from config_db import EXTENSIONES, MICRO_ERRORES_AUDIO, GestorPersistencia, censurar_ruta, formatear_tamano
+from config_db import EXTENSIONES, GestorPersistencia, censurar_ruta, debe_ocultar_detalle, formatear_tamano
 from ffmpeg_setup import asegurar_ffmpeg_en_path, ffmpeg_disponible, verificar_o_descargar_ffmpeg
 from motor_ffmpeg import analizar_video_individual
 from ui_acciones import lanzar_ondas_hilo, lanzar_pegar_audio_hilo, lanzar_reanalisis_hilo, lanzar_recorte_hilo, lanzar_reparacion_profunda_hilo
-from ui_overlay import recargar_tabla
+from ui_overlay import ToolTip, recargar_tabla
 from ui_tray import minimizar_a_tray
 from ventanas_ui import abrir_ventana_diagnostico
 
@@ -74,7 +74,9 @@ class VideoAuditorApp:
         f_par.pack(side=tk.RIGHT, fill=tk.BOTH)
         ttk.Label(f_par, text="Muestreo (%):").grid(row=0, column=0, padx=4, sticky="w")
         self.var_porcentaje = tk.StringVar()
-        ttk.Combobox(f_par, textvariable=self.var_porcentaje, width=7, state="readonly", values=("Turbo", "0", "5", "10", "20", "25", "50", "100")).grid(row=0, column=1, padx=4)
+        cb_pct = ttk.Combobox(f_par, textvariable=self.var_porcentaje, width=7, state="readonly", values=("Fast", "0", "5", "10", "20", "25", "50", "100"))
+        cb_pct.grid(row=0, column=1, padx=4)
+        ToolTip(cb_pct, "Modos de muestreo:\n• Fast: Solo cabecera, duración de pistas, principio (0%) y final (98%).\n• 0%: Solo cabecera y duración de audio/vídeo (sin decodificar).\n• 5% - 50%: Salta cada X% del vídeo revisando muestras intermedias.\n• 100%: Decodifica el vídeo completo de principio a fin (muy lento).")
         ttk.Label(f_par, text="Segs/muestra:").grid(row=0, column=2, padx=4, sticky="w")
         self.var_segundos = tk.StringVar()
         ttk.Spinbox(f_par, from_=1, to=30, textvariable=self.var_segundos, width=5).grid(row=0, column=3, padx=4)
@@ -85,7 +87,12 @@ class VideoAuditorApp:
         self.var_hilos = tk.StringVar()
         ttk.Spinbox(f_par, from_=1, to=16, textvariable=self.var_hilos, width=5).grid(row=1, column=3, padx=4)
         self.var_ignorar_micro = tk.BooleanVar(value=True)
-        ttk.Checkbutton(f_par, text="Ignorar micro-errores imperceptibles (1 paquete/frame)", variable=self.var_ignorar_micro, command=lambda: (self.guardar_config_actual(), recargar_tabla(self))).grid(row=2, column=0, columnspan=4, padx=4, pady=4, sticky="w")
+        ttk.Checkbutton(f_par, text="Ignorar micro-errores imperceptibles (1 paquete/frame)", variable=self.var_ignorar_micro, command=lambda: (self.guardar_config_actual(), recargar_tabla(self))).grid(row=2, column=0, columnspan=4, padx=4, pady=2, sticky="w")
+        ttk.Label(f_par, text="Ignorar audio corto (<):").grid(row=3, column=0, columnspan=2, padx=4, pady=2, sticky="w")
+        self.var_umbral_audio = tk.StringVar(value="0%")
+        cb_aud = ttk.Combobox(f_par, textvariable=self.var_umbral_audio, width=7, state="readonly", values=("0%", "5%", "10%", "15%", "20%"))
+        cb_aud.grid(row=3, column=2, padx=4, pady=2, sticky="w")
+        cb_aud.bind("<<ComboboxSelected>>", lambda e: (self.guardar_config_actual(), recargar_tabla(self)))
 
         f_prog = ttk.Frame(main)
         f_prog.pack(fill=tk.X, pady=(0, 8))
@@ -119,6 +126,7 @@ class VideoAuditorApp:
         self.menu.add_command(label="Reparar videos muy rotos (reconstruccion profunda)", command=lambda: lanzar_reparacion_profunda_hilo(self, [self._ruta_fila(i) for i in self.tree.selection()]))
         self.menu.add_command(label="Reanalizar seleccionado", command=self.reanalizar_seleccionado)
         self.menu.add_command(label="Ignorar archivo(s)", command=self.ignorar_seleccionado)
+        self.menu.add_command(label="Ignorar directorio completo", command=self.ignorar_directorio_seleccionado)
 
     def ordenar_columna(self, col, reverso):
         def _clave(iid):
@@ -148,15 +156,16 @@ class VideoAuditorApp:
     def restaurar_estado_ui(self):
         self.rutas = list(self.config.get("rutas", []))
         for r in self.rutas: self.listbox_rutas.insert(tk.END, r)
-        val_p = self.config.get("porcentaje", "Turbo"); self.var_porcentaje.set("Turbo" if str(val_p) in ("-1", "Turbo") else str(val_p))
+        val_p = self.config.get("porcentaje", "Fast"); self.var_porcentaje.set("Fast" if str(val_p) in ("-1", "Turbo", "Fast") else str(val_p))
         self.var_segundos.set(str(self.config.get("segundos", 2)))
         self.var_hwaccel.set(self.config.get("hwaccel", "auto"))
         self.var_hilos.set(str(self.config.get("hilos", 4)))
         self.var_ignorar_micro.set(bool(self.config.get("ignorar_microerrores", True)))
+        self.var_umbral_audio.set(f"{int(self.config.get('umbral_audio_pct', 0))}%")
         recargar_tabla(self)
 
     def guardar_config_actual(self):
-        self.config.update({"rutas": self.rutas, "porcentaje": self.var_porcentaje.get(), "segundos": int(self.var_segundos.get()), "hwaccel": self.var_hwaccel.get(), "hilos": int(self.var_hilos.get()), "ignorar_microerrores": bool(self.var_ignorar_micro.get())})
+        self.config.update({"rutas": self.rutas, "porcentaje": self.var_porcentaje.get(), "segundos": int(self.var_segundos.get()), "hwaccel": self.var_hwaccel.get(), "hilos": int(self.var_hilos.get()), "ignorar_microerrores": bool(self.var_ignorar_micro.get()), "umbral_audio_pct": int(str(self.var_umbral_audio.get()).replace("%", "") or 0)})
         self.db.guardar_config(self.config)
 
     def agregar_ruta(self):
@@ -222,8 +231,10 @@ class VideoAuditorApp:
             self.safe_after(0, lambda: (self.btn_iniciar.config(state=tk.NORMAL), self.btn_detener.config(state=tk.DISABLED), self.var_estado.set(f"Al dia ({salt} saltados).")))
             return
         self.safe_after(0, lambda: self.progress.config(maximum=len(pend), value=0))
-        pct, seg, hw, ign = (-1 if self.var_porcentaje.get() == "Turbo" else int(self.var_porcentaje.get())), int(self.var_segundos.get()), None if self.var_hwaccel.get() == "none" else self.var_hwaccel.get(), bool(self.var_ignorar_micro.get())
-        fallos_viejos = sum(1 for v in prev.values() if v[1] not in ("OK", "IGNORADO") and not (ign and any(m in v[2] for m in MICRO_ERRORES_AUDIO)))
+        pct, seg, hw, ign = (-1 if self.var_porcentaje.get() in ("Fast", "Turbo") else int(self.var_porcentaje.get())), int(self.var_segundos.get()), None if self.var_hwaccel.get() == "none" else self.var_hwaccel.get(), bool(self.var_ignorar_micro.get())
+        umb_a = int(str(self.var_umbral_audio.get()).replace("%", "") or 0)
+        c_ign_nc = [os.path.normcase(os.path.normpath(x)) for x in self.config.get("carpetas_ignoradas", list())]
+        fallos_viejos = sum(1 for k, v in prev.items() if v[1] not in ("OK", "IGNORADO") and not any(os.path.normcase(os.path.normpath(k)).startswith(d + os.sep) for d in c_ign_nc) and not debe_ocultar_detalle(v[2], ign, umb_a))
         ignorados_tot = sum(1 for v in prev.values() if v[1] == "IGNORADO")
         analizados_base = len(prev)
 
@@ -246,7 +257,7 @@ class VideoAuditorApp:
 
                 self.db.guardar_resultado(r_res, t_res, est, det)
                 comp += 1
-                if est not in ("OK", "IGNORADO"):
+                if est not in ("OK", "IGNORADO") and not debe_ocultar_detalle(det, ign, umb_a):
                     err += 1
                     self.safe_after(0, lambda e=est, r=r_res, d=det: self.rutas_reales_tree.update({self.tree.insert("", 0, values=(e, formatear_tamano(t_res), censurar_ruta(r), d)): r}))
 
@@ -282,6 +293,28 @@ class VideoAuditorApp:
         sel = self.tree.selection()
         if sel: lanzar_reanalisis_hilo(self, [(i, self._ruta_fila(i)) for i in sel])
 
+    def ignorar_directorio_seleccionado(self):
+        sel = self.tree.selection()
+        if not sel: return
+        dirs_nuevos = set()
+        for iid in sel:
+            r = self._ruta_fila(iid)
+            d = os.path.normpath(os.path.dirname(r))
+            if d and os.path.exists(d):
+                dirs_nuevos.add(d)
+        if not dirs_nuevos: return
+        lista_str = "\n".join(censurar_ruta(d) for d in sorted(dirs_nuevos))
+        if not messagebox.askyesno("Ignorar directorio(s)", f"¿Ocultar todos los archivos actuales y omitir en futuros escaneos estos directorios?\n\n{lista_str}"):
+            return
+        actuales = list(self.config.get("carpetas_ignoradas", list()))
+        for d in dirs_nuevos:
+            if d not in actuales:
+                actuales.append(d)
+        self.config["carpetas_ignoradas"] = actuales
+        self.guardar_config_actual()
+        recargar_tabla(self)
+        self.var_estado.set(f"Directorio(s) ignorados: {len(dirs_nuevos)}")
+
     def ignorar_seleccionado(self):
         for iid in list(self.tree.selection()):
             r = self._ruta_fila(iid)
@@ -289,7 +322,8 @@ class VideoAuditorApp:
             self.tree.delete(iid)
 
     def exportar_csv(self):
-        filas = [(v[1], formatear_tamano(v[0]), censurar_ruta(k), v[2]) for k, v in self.db.obtener_analizados().items() if v[1] not in ("OK", "IGNORADO")]
+        umb_a = int(str(self.var_umbral_audio.get()).replace("%", "") or 0)
+        filas = [(v[1], formatear_tamano(v[0]), censurar_ruta(k), v[2]) for k, v in self.db.obtener_analizados().items() if v[1] not in ("OK", "IGNORADO") and not debe_ocultar_detalle(v[2], self.var_ignorar_micro.get(), umb_a)]
         if not filas: return
         d = filedialog.asksaveasfilename(defaultextension=".csv", filetypes=[("CSV", "*.csv")], initialfile="reporte.csv")
         if d:

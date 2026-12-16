@@ -3,7 +3,7 @@ import os
 import subprocess
 import threading
 from tkinter import messagebox
-from config_db import censurar_ruta, formatear_tamano
+from config_db import censurar_ruta, debe_ocultar_detalle, formatear_tamano
 from motor_ffmpeg import analizar_video_individual, obtener_duracion_stream, preparar_datos_ondas, subprocess_flags
 from ui_overlay import actualizar_overlay, mostrar_overlay, ocultar_overlay
 from ventanas_ui import abrir_ventana_ondas
@@ -20,7 +20,7 @@ def lanzar_ondas_hilo(app, videos):
 def lanzar_reanalisis_hilo(app, items):
     mostrar_overlay(app, "Reanalizando seleccionados", f"Procesando {len(items)} archivo(s)...")
     def _run():
-        pct = -1 if app.var_porcentaje.get() == "Turbo" else int(app.var_porcentaje.get())
+        pct = -1 if app.var_porcentaje.get() in ("Fast", "Turbo") else int(app.var_porcentaje.get())
         seg = int(app.var_segundos.get())
         hw = None if app.var_hwaccel.get() == "none" else app.var_hwaccel.get()
         ign = bool(app.var_ignorar_micro.get())
@@ -37,7 +37,8 @@ def lanzar_reanalisis_hilo(app, items):
             if res:
                 _, tam, est, det = res
                 app.db.guardar_resultado(ruta, tam, est, det)
-                if est in ("OK", "IGNORADO"):
+                umbral_aud = int(str(app.var_umbral_audio.get()).replace("%", "") or 0)
+                if est in ("OK", "IGNORADO") or debe_ocultar_detalle(det, ign, umbral_aud):
                     rep += 1
                     app.root.after(0, lambda i=iid: app.tree.delete(i))
                 else:
