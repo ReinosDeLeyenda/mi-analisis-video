@@ -73,6 +73,8 @@ def lanzar_recorte_hilo(app, rutas):
     def _run():
         rec = 0
         fallidos_profunda = list()
+        omitidos_motivos = list()
+        confirmar_lote = [None]
         try:
             for ruta_video in rutas:
                 nombre = os.path.basename(ruta_video)
@@ -111,22 +113,43 @@ def lanzar_recorte_hilo(app, rutas):
                         ):
                             continue
                 elif (dur_vid - fin_audio) <= 5:
-                    if (dur_vid - min_audio) > 5 and len(rutas) == 1:
-                        actualizar_overlay(app, f"Comprobando imagen post-audio en {nombre}...")
+                    if (dur_vid - min_audio) > 5:
+                        actualizar_overlay(app, f"Comprobando pista de vídeo y contenido en {nombre}...")
                         if 10 < dur_pista_v <= (min_audio + 5):
-                            es_negro, msg_vis = True, f"\n\n✅ La pista de vídeo ya termina en {int(dur_pista_v//60)}:{int(dur_pista_v%60):02d} (el exceso es solo por una pista de audio secundaria estirada)."
+                            es_negro, msg_vis = True, f"\n\n✅ La pista de vídeo ya termina en {int(dur_pista_v//60)}:{int(dur_pista_v%60):02d} (el exceso hasta {int(dur_vid//60)}:{int(dur_vid%60):02d} es solo una pista de audio secundaria estirada)."
                         else:
                             es_negro, msg_vis = verificar_negro_desde(ruta_video, min_audio, dur_vid)
+
                         mc, sc = divmod(int(min_audio), 60)
                         mv, sv = divmod(int(dur_vid), 60)
-                        titulo_dlg = "Pista completa detectada" if es_negro else "🛑 NO RECORTAR - IMAGEN ACTIVA"
-                        if _preguntar_corte(titulo_dlg, f"Una pista dura {mv}:{sv:02d} y la otra {mc}:{sc:02d}. ¿Recortar todo a {mc}:{sc:02d}?{msg_vis}"):
-                            fin_audio = min_audio
+                        if es_negro:
+                            if len(rutas) == 1 or confirmar_lote[0] is None:
+                                resp_ok = _preguntar_corte(
+                                    "Pista completa / Fin de vídeo detectado",
+                                    f"En '{nombre}', una pista dura {mv}:{sv:02d} y la otra {mc}:{sc:02d}. ¿Recortar a {mc}:{sc:02d}?{msg_vis}" +
+                                    ("\n\n(Se aplicará a los archivos seguros del lote seleccionado)" if len(rutas) > 1 else "")
+                                )
+                                if len(rutas) > 1:
+                                    confirmar_lote[0] = resp_ok
+                            else:
+                                resp_ok = confirmar_lote[0]
+
+                            if resp_ok:
+                                fin_audio = min_audio
+                            else:
+                                omitidos_motivos.append(f"{nombre}: cancelado por el usuario")
+                                continue
                         else:
-                            continue
+                            if len(rutas) == 1:
+                                if _preguntar_corte("🛑 NO RECORTAR - IMAGEN ACTIVA", f"Una pista dura {mv}:{sv:02d} y la otra {mc}:{sc:02d}. ¿Recortar todo a {mc}:{sc:02d}?{msg_vis}"):
+                                    fin_audio = min_audio
+                                else:
+                                    continue
+                            else:
+                                omitidos_motivos.append(f"{nombre}: tiene imagen activa tras {mc}:{sc:02d} (usa 'Pegar audio' de uno en uno)")
+                                continue
                     else:
-                        if len(rutas) == 1:
-                            app.root.after(0, lambda: messagebox.showinfo("Aviso", "Todas las pistas duran igual que el video."))
+                        omitidos_motivos.append(f"{nombre}: todas las pistas duran igual que el vídeo ({int(dur_vid//60)}:{int(dur_vid%60):02d})")
                         continue
 
                 temp_out = os.path.join(os.path.dirname(ruta_video), f"TEMP_REC_{nombre}")
@@ -154,6 +177,10 @@ def lanzar_recorte_hilo(app, rutas):
         finally:
             ocultar_overlay(app)
         app.actualizar_estado_ui(f"Recorte finalizado: {rec}/{len(rutas)} archivo(s).")
+        if omitidos_motivos:
+            resumen_om = "\n".join(omitidos_motivos[:15])
+            if len(omitidos_motivos) > 15: resumen_om += f"\n... y {len(omitidos_motivos)-15} más."
+            app.root.after(0, lambda m=resumen_om: messagebox.showinfo("Archivos omitidos en el recorte", f"No se recortaron {len(omitidos_motivos)} archivo(s) por los siguientes motivos:\n\n{m}"))
         if fallidos_profunda:
             def _sugerir():
                 if messagebox.askyesno(

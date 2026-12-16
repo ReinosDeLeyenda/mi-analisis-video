@@ -67,5 +67,15 @@ def aplicar_tema(app):
     if hasattr(app, "list_rutas"):
         app.list_rutas.configure(bg=pal["panel"], fg=pal["fg"], selectbackground=pal["sel"], selectforeground="#ffffff", highlightbackground=pal["border"])
 
+
+    if hasattr(app, "tree"):
+        if oscuro:
+            app.tree.tag_configure("recortable", background="#4a2c00", foreground="#ffb74d")
+            app.tree.tag_configure("revisar", background="#423800", foreground="#fff176")
+            app.tree.tag_configure("critico", background="#4d1414", foreground="#ff8a80")
+        else:
+            app.tree.tag_configure("recortable", background="#ffe0b2", foreground="#b34700")
+            app.tree.tag_configure("revisar", background="#fff9c4", foreground="#7a6200")
+            app.tree.tag_configure("critico", background="#ffcdd2", foreground="#990000")
     if hasattr(app, "btn_tema"):
         app.btn_tema.configure(text="☀️ Modo Claro" if oscuro else "🌙 Modo Oscuro")

@@ -2,7 +2,7 @@
 import os
 import tkinter as tk
 from tkinter import ttk
-from config_db import censurar_ruta, debe_ocultar_detalle, fmt_hms, formatear_duracion_columna, formatear_tamano
+from config_db import censurar_ruta, clasificar_severidad, debe_ocultar_detalle, fmt_hms, formatear_duracion_columna, formatear_estado_visual, formatear_tamano
 
 def mostrar_overlay(app, titulo, subtitulo="Por favor espera..."):
     def _show():
@@ -23,10 +23,15 @@ def mostrar_overlay(app, titulo, subtitulo="Por favor espera..."):
     try: app.root.after(0, _show)
     except RuntimeError: pass
 
-def actualizar_overlay(app, subtitulo):
+def actualizar_overlay(app, subtitulo, porcentaje=None):
     def _upd():
         if hasattr(app, "overlay_frame") and app.overlay_frame.winfo_exists():
             app.lbl_ov_sub.config(text=subtitulo)
+            if porcentaje is not None:
+                if str(app.pb_overlay.cget("mode")) != "determinate":
+                    app.pb_overlay.stop()
+                    app.pb_overlay.config(mode="determinate", maximum=100)
+                app.pb_overlay["value"] = max(0, min(100, porcentaje))
     try: app.root.after(0, _upd)
     except RuntimeError: pass
 
@@ -56,7 +61,8 @@ def recargar_tabla(app):
             if debe_ocultar_detalle(detalle, ignorar, umbral_aud):
                 continue
             det_hms = re.sub(r"\b(\d{2,3}):(\d{2})\b", lambda m: fmt_hms(int(m.group(1))*60 + int(m.group(2))) if int(m.group(1)) >= 60 else m.group(0), detalle)
-            iid = app.tree.insert("", tk.END, values=(estado, formatear_tamano(tam_b), formatear_duracion_columna(detalle), censurar_ruta(ruta), det_hms))
+            tag_sev = clasificar_severidad(estado, detalle)
+            iid = app.tree.insert("", tk.END, values=(formatear_estado_visual(estado, detalle), formatear_tamano(tam_b), formatear_duracion_columna(detalle), censurar_ruta(ruta), det_hms), tags=(tag_sev,))
             app.rutas_reales_tree[iid] = ruta
 
 class ToolTip:
