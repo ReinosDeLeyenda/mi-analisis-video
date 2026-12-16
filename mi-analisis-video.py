@@ -1,4 +1,5 @@
 ﻿from updater import buscar_actualizaciones
+from ui_estadisticas import abrir_ventana_estadisticas
 from ventanas_ui import abrir_ventana_configuracion
 import concurrent.futures, csv, os, string, subprocess, threading, tkinter as tk
 from pathlib import Path
@@ -85,7 +86,8 @@ class VideoAuditorApp:
         ttk.Button(f_ctrl, text="🔄 Reanalizar Selec.", command=self.reanalizar_seleccionado).grid(row=2, column=0, padx=3, pady=2, sticky="ew")
         ttk.Button(f_ctrl, text="📄 Exportar CSV", command=self.exportar_csv).grid(row=3, column=0, padx=3, pady=2, sticky="ew")
         self.btn_reiniciar = ttk.Button(f_ctrl, text="🗑️ Borrar Progreso", command=self.borrar_progreso)
-        self.btn_reiniciar.grid(row=4, column=0, columnspan=2, padx=3, pady=(4, 1), sticky="ew")
+        self.btn_reiniciar.grid(row=4, column=0, padx=3, pady=(4, 1), sticky="ew")
+        ttk.Button(f_ctrl, text="📊 Estadísticas", command=lambda: abrir_ventana_estadisticas(self)).grid(row=4, column=1, padx=3, pady=(4, 1), sticky="ew")
 
         # Columna 2 (4 botones de configuración y ventana)
         ttk.Button(f_ctrl, text="⚙️ Configuración", command=lambda: abrir_ventana_configuracion(self)).grid(row=0, column=1, padx=3, pady=2, sticky="ew")

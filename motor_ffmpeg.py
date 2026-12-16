@@ -127,7 +127,7 @@ def analizar_video_individual(ruta_video, tamano, paso_pct, seg_muestra, hwaccel
     except Exception:
         pass
 
-    cmd_probe = ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,codec_tag_string,r_frame_rate,duration:stream_tags=DURATION,language", "-of", "json", ruta_video]
+    cmd_probe = ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,codec_tag_string,width,height,r_frame_rate,duration:stream_tags=DURATION,language", "-of", "json", ruta_video]
     try:
         res = subprocess.run(cmd_probe, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, creationflags=subprocess_flags())
         if res.returncode != 0:
@@ -140,6 +140,15 @@ def analizar_video_individual(ruta_video, tamano, paso_pct, seg_muestra, hwaccel
     streams = info.get("streams", [])
     duracion = float(info.get("format", {}).get("duration", 0))
     tiene_video = any(s.get("codec_type") == "video" for s in streams)
+    try:
+        from config_db import GestorPersistencia
+        v_st = [s for s in streams if s.get("codec_type") == "video"]
+        a_st = [s for s in streams if s.get("codec_type") == "audio"]
+        res_txt = f"{v_st[0].get('height')}p" if (v_st and v_st[0].get('height')) else ""
+        langs_txt = ",".join(sorted({s.get("tags", {}).get("language", "").upper() for s in a_st if s.get("tags", {}).get("language")}))
+        GestorPersistencia().guardar_metadatos_media(ruta_video, duracion, res_txt, langs_txt)
+    except Exception:
+        pass
     tiene_audio = any(s.get("codec_type") == "audio" for s in streams)
 
     if duracion <= 0 or not tiene_audio or not tiene_video:

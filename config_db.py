@@ -142,6 +142,14 @@ class GestorPersistencia:
         except Exception:
             pass
 
+    def guardar_metadatos_media(self, ruta, duracion, resolucion, idiomas):
+        with self.lock, sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO metadatos_media (ruta, duracion, resolucion, idiomas) VALUES (?, ?, ?, ?)",
+                (ruta, duracion, resolucion, idiomas)
+            )
+            conn.commit()
+
     def obtener_analizados(self):
         res = {}
         with self.db_lock, sqlite3.connect(DB_FILE) as conn:
