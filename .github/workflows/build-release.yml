@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   check-commit:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       should_release: ${{ steps.check.outputs.should_release }}
       version: ${{ steps.check.outputs.version }}
@@ -39,7 +39,7 @@ jobs:
           - os: windows-latest
             name: mi-analisis-video-windows
             ext: .exe
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             name: mi-analisis-video-linux
             ext: ""
           - os: macos-latest
@@ -58,7 +58,7 @@ jobs:
           python-version: '3.11'
 
       - name: Instalar dependencias en Linux (Tkinter)
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-24.04'
         run: |
           sudo apt-get update
           sudo apt-get install -y python3-tk tk-dev
@@ -105,7 +105,7 @@ jobs:
 
   release:
     needs: [check-commit, build]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Descargar todos los binarios
         uses: actions/download-artifact@v4
