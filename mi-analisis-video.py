@@ -113,6 +113,14 @@ class VideoAuditorApp:
         sy.pack(side=tk.RIGHT, fill=tk.Y)
         self.tree.bind("<Double-1>", self.abrir_video_seleccionado)
         self.tree.bind("<Button-3>", self.mostrar_menu_contextual)
+        self.tree.bind("<Control-a>", self.seleccionar_todo_tree)
+        self.tree.bind("<Control-A>", self.seleccionar_todo_tree)
+        self.tree.bind("<Shift-Home>", lambda e: self.extender_seleccion_teclado("home"))
+        self.tree.bind("<Shift-End>", lambda e: self.extender_seleccion_teclado("end"))
+        self.tree.bind("<Shift-Prior>", lambda e: self.extender_seleccion_teclado("pgup"))
+        self.tree.bind("<Shift-Next>", lambda e: self.extender_seleccion_teclado("pgdn"))
+        self.tree.bind("<Shift-Up>", lambda e: self.extender_seleccion_teclado("up"))
+        self.tree.bind("<Shift-Down>", lambda e: self.extender_seleccion_teclado("down"))
 
         self.menu = tk.Menu(self.root, tearoff=0)
         self.menu.add_command(label="Abrir ubicacion", command=self.abrir_ubicacion)
@@ -362,6 +370,46 @@ class VideoAuditorApp:
                 w = csv.writer(f, delimiter=";")
                 w.writerow(["Estado", "Tamaño", "Duración (V / A / %)", "Ruta", "Detalle"])
                 w.writerows(filas)
+
+    def seleccionar_todo_tree(self, event=None):
+        hijos = self.tree.get_children("")
+        if hijos:
+            self.tree.selection_set(hijos)
+        return "break"
+
+    def extender_seleccion_teclado(self, modo):
+        hijos = list(self.tree.get_children(""))
+        if not hijos:
+            return "break"
+        actual = self.tree.focus() or (self.tree.selection()[0] if self.tree.selection() else hijos[0])
+        try:
+            idx_ini = hijos.index(actual)
+        except ValueError:
+            idx_ini = 0
+
+        if modo == "home":
+            idx_fin = 0
+        elif modo == "end":
+            idx_fin = len(hijos) - 1
+        elif modo == "pgup":
+            salto = max(1, int(self.tree.winfo_height() // 22) - 1)
+            idx_fin = max(0, idx_ini - salto)
+        elif modo == "up":
+            idx_fin = max(0, idx_ini - 1)
+        elif modo == "down":
+            idx_fin = min(len(hijos) - 1, idx_ini + 1)
+        elif modo == "pgdn":
+            salto = max(1, int(self.tree.winfo_height() // 22) - 1)
+            idx_fin = min(len(hijos) - 1, idx_ini + salto)
+        else:
+            return "break"
+
+        lo, hi = min(idx_ini, idx_fin), max(idx_ini, idx_fin)
+        self.tree.selection_add(hijos[lo:hi + 1])
+        destino = hijos[idx_fin]
+        self.tree.focus(destino)
+        self.tree.see(destino)
+        return "break"
 
 if __name__ == "__main__":
     root = TkinterDnD.Tk() if HAS_DND else tk.Tk()
