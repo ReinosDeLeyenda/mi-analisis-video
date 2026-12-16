@@ -167,23 +167,37 @@ def analizar_video_individual(ruta_video, tamano, paso_pct, seg_muestra, hwaccel
         problemas.append("Sin pista de vídeo")
 
     if duracion > 15 and tiene_audio and Path(ruta_video).suffix.lower() != ".avi":
+        streams_v = [s for s in streams if s.get("codec_type") == "video"]
         audios_info = [(s.get("tags", {}).get("language", f"#{i}").upper(), obtener_duracion_stream(s)) for i, s in enumerate(streams) if s.get("codec_type") == "audio"]
         durs_validas = [d for _, d in audios_info if d > 0]
         if durs_validas:
             max_audio = max(durs_validas)
-            if (duracion - max_audio) > 120:
-                cmd_fin = ["ffmpeg", "-v", "error", "-ss", str(max_audio + 5), "-i", ruta_video, "-t", "2", "-f", "null", "-"]
-                res_fin = subprocess.run(cmd_fin, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, creationflags=subprocess_flags())
-                if res_fin.returncode != 0 or (res_fin.stderr or "").strip() or "frame=    0" in (res_fin.stderr or ""):
-                    problemas.append(f"Vídeo truncado/corrupto al final (corte en {int(max_audio//60)}:{int(max_audio%60):02d} vs cabecera {int(duracion//60)}:{int(duracion%60):02d})")
+            if (duracion - max_audio) > 10:
+                dur_v_real = obtener_duracion_stream(streams_v[0]) if streams_v else 0.0
+                total_frames = 0
+                if (dur_v_real <= 0 or abs(dur_v_real - duracion) <= 5) and streams_v:
+                    dur_v_real, total_frames = obtener_duracion_real_frames(ruta_video, streams_v[0].get("r_frame_rate", "25/1"))
+
+                if dur_v_real > 10 and abs(dur_v_real - max_audio) <= 12 and (duracion - dur_v_real) > 10:
+                    extra_fr = f" [{total_frames} frames]" if total_frames > 0 else ""
+                    problemas.append(f"Contenedor más largo que vídeo y audio (Vídeo/Audio: {fmt_hms(dur_v_real)}{extra_fr} vs Contenedor: {fmt_hms(duracion)} -> Recortable)")
+                    duracion = dur_v_real
                 else:
-                    for lang, dur_a in audios_info:
-                        if dur_a > 0 and (duracion - dur_a) > 120:
-                            pct_f = ((duracion - dur_a) / duracion) * 100.0; problemas.append(f"Audio [{lang}] incompleto (-{pct_f:.1f}%, {fmt_hms(dur_a)} vs vídeo {fmt_hms(duracion)})")
+                    cmd_fin = ["ffmpeg", "-v", "error", "-ss", str(max_audio + 5), "-i", ruta_video, "-t", "2", "-f", "null", "-"]
+                    res_fin = subprocess.run(cmd_fin, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, creationflags=subprocess_flags())
+                    if res_fin.returncode != 0 or (res_fin.stderr or "").strip():
+                        problemas.append(f"Vídeo truncado/corrupto al final (corte en {fmt_hms(max_audio)} vs cabecera {fmt_hms(duracion)})")
+                    else:
+                        info_post = analizar_contenido_post_audio(ruta_video, max_audio, duracion)
+                        for lang, dur_a in audios_info:
+                            if dur_a > 0 and (duracion - dur_a) > 10:
+                                pct_f = ((duracion - dur_a) / duracion) * 100.0
+                                problemas.append(f"Audio [{lang}] incompleto (-{pct_f:.1f}%, {fmt_hms(dur_a)} vs vídeo {fmt_hms(duracion)}{info_post})")
             else:
                 for lang, dur_a in audios_info:
-                    if dur_a > 0 and (duracion - dur_a) > 120:
-                        pct_f = ((duracion - dur_a) / duracion) * 100.0; problemas.append(f"Audio [{lang}] incompleto (-{pct_f:.1f}%, {fmt_hms(dur_a)} vs vídeo {fmt_hms(duracion)})")
+                    if dur_a > 0 and (duracion - dur_a) > 10:
+                        pct_f = ((duracion - dur_a) / duracion) * 100.0
+                        problemas.append(f"Audio [{lang}] incompleto (-{pct_f:.1f}%, {fmt_hms(dur_a)} vs vídeo {fmt_hms(duracion)})")
 
     if not tiene_audio:
         problemas.append("Sin pista de audio")
@@ -258,6 +272,73 @@ def analizar_video_individual(ruta_video, tamano, paso_pct, seg_muestra, hwaccel
         return ruta_video, tamano, "CON_ERRORES", " | ".join(problemas)
     return ruta_video, tamano, "OK", "Verificado correctamente"
 
+def generar_mapa_video(ruta_video, duracion_seg, stream_v=None):
+    if not stream_v:
+        try:
+            rp = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,width,height", "-of", "json", ruta_video], capture_output=True, text=True, timeout=10, creationflags=subprocess_flags())
+            st_l = json.loads(rp.stdout or "{}").get("streams", [])
+            stream_v = st_l[0] if st_l else {}
+        except Exception:
+            stream_v = {}
+    codec_v = stream_v.get("codec_name", "video").upper()
+    w_v = stream_v.get("width", "")
+    h_v = stream_v.get("height", "")
+    res_str = f"{w_v}x{h_v}" if (w_v and h_v) else ""
+    etiqueta = f"{codec_v} {res_str}".strip()
+
+    if duracion_seg <= 0:
+        return {"etiqueta": etiqueta, "segmentos": [(0.0, 1.0, True)]}
+
+    cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "default=noprint_wrappers=1:nokey=1", ruta_video]
+    pts_list = []
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=25, creationflags=subprocess_flags())
+        for ln in (res.stdout or "").splitlines():
+            try:
+                pts_list.append(float(ln.strip()))
+            except ValueError:
+                pass
+    except Exception:
+        pass
+
+    if not pts_list:
+        return {"etiqueta": etiqueta, "segmentos": [(0.0, duracion_seg, True)]}
+
+    pts_list.sort()
+    fin_real_v = pts_list[-1]
+    segmentos = []
+
+    prev_t = pts_list[0]
+    ini_bloque = 0.0 if prev_t <= 2.0 else prev_t
+    if prev_t > 2.0:
+        segmentos.append((0.0, prev_t, False))
+
+    for t in pts_list[1:]:
+        if (t - prev_t) > 2.0:
+            segmentos.append((ini_bloque, prev_t, True))
+            segmentos.append((prev_t, t, False))
+            ini_bloque = t
+        prev_t = t
+
+    corte_negro = fin_real_v
+    if fin_real_v > 30:
+        for pct_chk in (0.75, 0.85, 0.92, 0.96):
+            t_chk = fin_real_v * pct_chk
+            cmd_b = ["ffmpeg", "-v", "info", "-ss", f"{t_chk:.2f}", "-i", ruta_video, "-frames:v", "1", "-vf", "blackframe=amount=98:threshold=32", "-f", "null", "-"]
+            try:
+                rb = subprocess.run(cmd_b, capture_output=True, text=True, timeout=8, creationflags=subprocess_flags())
+                if "pblack:" in (rb.stderr or ""):
+                    corte_negro = min(corte_negro, t_chk)
+                    break
+            except Exception:
+                pass
+
+    if corte_negro > ini_bloque:
+        segmentos.append((ini_bloque, corte_negro, True))
+    if duracion_seg > corte_negro:
+        segmentos.append((corte_negro, duracion_seg, False))
+
+    return {"etiqueta": etiqueta, "segmentos": segmentos}
 def preparar_datos_ondas(videos, ignorar_micro, cb_progreso=None):
     resultados_por_video = []
     temp_dir = tempfile.gettempdir()
@@ -331,6 +412,7 @@ def preparar_datos_ondas(videos, ignorar_micro, cb_progreso=None):
                 "tiempos_fallo": sorted(set(int(t) for t in tiempos_fallo))
             })
 
-        resultados_por_video.append((vid, nombre, duracion_seg, pistas_render, saltos_vid))
+        mapa_vid = generar_mapa_video(vid, duracion_seg)
+        resultados_por_video.append((vid, nombre, duracion_seg, pistas_render, saltos_vid, mapa_vid))
 
     return resultados_por_video, ancho_w

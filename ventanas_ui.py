@@ -17,7 +17,9 @@ def abrir_ventana_ondas(app, resultados_por_video, ancho_w):
     notebook = ttk.Notebook(win)
     notebook.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
 
-    for vid, nombre, duracion_seg, pistas_render, saltos_vid in resultados_por_video:
+    for item_res in resultados_por_video:
+        vid, nombre, duracion_seg, pistas_render, saltos_vid = item_res[:5]
+        mapa_vid = item_res[5] if len(item_res) > 5 else None
         tab = ttk.Frame(notebook, padding="8")
         notebook.add(tab, text=nombre[:28])
         header_tab = ttk.Frame(tab)
@@ -63,7 +65,20 @@ def abrir_ventana_ondas(app, resultados_por_video, ancho_w):
                 canvas.delete("all")
                 y_eje = alto_p + 8
 
-                if pil_img is not None:
+                if item_c.get("es_video") and duracion_seg > 0:
+                    segs = item_c.get("segmentos", [])
+                    for t_ini, t_fin, activo in segs:
+                        x1 = 10 + (t_ini / duracion_seg) * w_total - off_x
+                        x2 = 10 + (t_fin / duracion_seg) * w_total - off_x
+                        vis_x1 = max(10.0, x1)
+                        vis_x2 = min(float(10 + w_disp), x2)
+                        if vis_x2 > vis_x1:
+                            color_seg = "#2ecc71" if activo else "#111111"
+                            canvas.create_rectangle(vis_x1, 4, vis_x2, alto_p + 4, fill=color_seg, outline="")
+                    # Leyenda discreta
+                    canvas.create_text(16, 12, text="■ Vídeo activo", anchor="nw", fill="#ffffff", font=("Segoe UI", 7, "bold"))
+                    canvas.create_text(105, 12, text="■ Negro / Sin vídeo", anchor="nw", fill="#bbbbbb", font=("Segoe UI", 7, "bold"))
+                elif pil_img is not None:
                     ratio_pista = (p["dur_pista"] / duracion_seg) if (p["es_corta"] and duracion_seg > 0) else 1.0
                     w_onda_full = max(10, int(w_total * ratio_pista))
                     orig_w, orig_h = pil_img.size
@@ -127,6 +142,19 @@ def abrir_ventana_ondas(app, resultados_por_video, ancho_w):
             st["offset_x"] -= (event.x - st["drag_x"])
             st["drag_x"] = event.x
             _redibujar_todas(st)
+
+        if mapa_vid:
+            ttk.Label(tab, text=f"Pista Vídeo #1 [{mapa_vid['etiqueta']}] (Verde = Vídeo | Negro = Negro/Vacío):", font=("Segoe UI", 8, "bold")).pack(anchor="w", pady=(2, 0))
+            canvas_v = tk.Canvas(tab, height=58, bg="#252526" if oscuro else "#f0f0f0", highlightthickness=0, cursor="sb_h_double_arrow")
+            canvas_v.pack(fill=tk.X, expand=False, pady=(0, 6))
+            canvas_v.bind("<Enter>", lambda e: e.widget.focus_set())
+            canvas_v.bind("<MouseWheel>", _al_rueda_raton)
+            canvas_v.bind("<ButtonPress-1>", _al_clic_arrastre)
+            canvas_v.bind("<B1-Motion>", _al_mover_arrastre)
+            canvas_v.bind("<Double-Button-1>", lambda e, st=estado_vista, lbl=lbl_zoom: _reset_zoom(st, lbl))
+            canvas_v.bind("<Configure>", lambda e, st=estado_vista: _redibujar_todas(st))
+            p_vid_dummy = {"alto_pista": 24, "es_corta": False, "dur_pista": duracion_seg, "a_idx": -1, "tiempos_fallo": []}
+            estado_vista["canvases"].append({"canvas": canvas_v, "pil_img": None, "pista": p_vid_dummy, "tk_ref": None, "es_video": True, "segmentos": mapa_vid["segmentos"]})
 
         for p in pistas_render:
             a_idx, alto_pista = p["a_idx"], p["alto_pista"]

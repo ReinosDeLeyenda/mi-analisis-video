@@ -71,6 +71,8 @@ MICRO_ERRORES = (
     "new bit allocation info must be present",
     "invalid coupling range",
     "Decode error rate",
+    "exceeds containing master element",
+    "invalid as first byte of an ebml number",
     "new coupling strategy",
     "invalid spectral extension",
     "invalid or unsupported",
@@ -192,7 +194,7 @@ def debe_ocultar_detalle(detalle, ignorar_micro, umbral_audio_pct):
     if not partes:
         return False
     for p in partes:
-        if ignorar_micro and any(m in p for m in MICRO_ERRORES):
+        if ignorar_micro and any(m.lower() in p.lower() for m in MICRO_ERRORES):
             continue
         m_aud = re.search(r"Audio \[.*?\] incompleto \((?:-[\d\.]+%,\s*)?(\d+):(\d+) vs vídeo (\d+):(\d+)\)", p)
         if m_aud and umbral_audio_pct > 0:
@@ -206,29 +208,23 @@ def debe_ocultar_detalle(detalle, ignorar_micro, umbral_audio_pct):
     return True
 def formatear_duracion_columna(detalle):
     import re
-    # 1. Caso Audio incompleto (con o sin porcentaje previo)
-    m_aud = re.search(r"Audio \[.*?\] incompleto \((?:-[\d\.]+%,\s*)?(\d+):(\d+) vs vídeo (\d+):(\d+)\)", detalle)
-    if m_aud:
-        seg_a = int(m_aud.group(1)) * 60 + int(m_aud.group(2))
-        seg_v = int(m_aud.group(3)) * 60 + int(m_aud.group(4))
+    def _to_seg(t_str):
+        partes = [int(x) for x in t_str.split(":")]
+        if len(partes) == 3:
+            return partes[0] * 3600 + partes[1] * 60 + partes[2]
+        return partes[0] * 60 + partes[1]
+
+    m = re.search(r"incompleto \((?:-[\d\.]+%,\s*)?(\d+:\d+(?::\d+)?) vs vídeo (\d+:\d+(?::\d+)?)", detalle)
+    if not m:
+        m = re.search(r"Vídeo(?:/Audio)?: (\d+:\d+(?::\d+)?)(?:\s*\[\d+ frames\])? vs Contenedor: (\d+:\d+(?::\d+)?)", detalle)
+    if not m:
+        m = re.search(r"corte en (\d+:\d+(?::\d+)?) vs cabecera (\d+:\d+(?::\d+)?)", detalle)
+
+    if m:
+        seg_a = _to_seg(m.group(1))
+        seg_v = _to_seg(m.group(2))
         pct = ((seg_v - seg_a) / seg_v * 100.0) if seg_v > 0 else 0.0
         return f"{fmt_hms(seg_v)} / {fmt_hms(seg_a)} (-{pct:.1f}%)"
-
-    # 2. Caso Duración de vídeo incorrecta en cabecera (Frames reales)
-    m_fr = re.search(r"Frames reales:\s*\d+\s*=\s*(\d+):(\d+) vs cabecera (\d+):(\d+)", detalle)
-    if m_fr:
-        seg_r = int(m_fr.group(1)) * 60 + int(m_fr.group(2))
-        seg_c = int(m_fr.group(3)) * 60 + int(m_fr.group(4))
-        pct = ((seg_c - seg_r) / seg_c * 100.0) if seg_c > 0 else 0.0
-        return f"{fmt_hms(seg_c)} / {fmt_hms(seg_r)} (-{pct:.1f}%)"
-
-    # 3. Caso Vídeo truncado al final
-    m_tr = re.search(r"corte en (\d+):(\d+) vs cabecera (\d+):(\d+)", detalle)
-    if m_tr:
-        seg_r = int(m_tr.group(1)) * 60 + int(m_tr.group(2))
-        seg_c = int(m_tr.group(3)) * 60 + int(m_tr.group(4))
-        pct = ((seg_c - seg_r) / seg_c * 100.0) if seg_c > 0 else 0.0
-        return f"{fmt_hms(seg_c)} / {fmt_hms(seg_r)} (-{pct:.1f}%)"
 
     return "—"
 def fmt_hms(seg):
@@ -241,18 +237,22 @@ def clasificar_severidad(estado, detalle):
     est_up = (estado or "").upper()
 
     # 1. NARANJA: Recortables / reparables de duración sin duda
+    m_tiempos = re.findall(r"Audio \[.*?\] incompleto \(-[\d\.]+%, (\d+:\d+(?::\d+)?) vs vídeo (\d+:\d+(?::\d+)?)\)", det_low)
+    if len(m_tiempos) >= 2 and len({x[0] for x in m_tiempos}) == 1 and "post-audio: imagen activa" not in det_low:
+        return "recortable"
     if any(k in det_low for k in (
         "pantalla en negro (recortable)",
         "-> recortable",
         "duración de vídeo incorrecta en cabecera",
         "pista de audio secundaria estira el archivo",
         "todas las pistas acaban antes",
-        "contenedor estirado por subtítulos"
+        "contenedor estirado por subtítulos",
+        "contenedor más largo que vídeo y audio"
     )):
         return "recortable"
 
     # 2. ROJO: Corruptos graves, DRM, sin pistas, truncados o bloques EBML/H264 rotos (reemplazar fuente)
-    if est_up == "CORRUPTO_CABECERA" or det_low.count("[") >= 2 or any(k in det_low for k in (
+    if est_up == "CORRUPTO_CABECERA" or len(re.findall(r"\[\d+%", det_low)) >= 2 or any(k in det_low for k in (
         "drm", "enca", "sin pista de audio", "sin pista de vídeo", "sin pistas",
         "timeout decodificando", "vídeo truncado/corrupto", 
            "cabac", "error while decoding mb",
