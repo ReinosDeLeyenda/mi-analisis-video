@@ -1,7 +1,7 @@
 ﻿import os
 import tkinter as tk
 from tkinter import ttk
-from config_db import censurar_ruta, debe_ocultar_detalle, formatear_tamano
+from config_db import censurar_ruta, debe_ocultar_detalle, formatear_duracion_columna, formatear_tamano
 
 def mostrar_overlay(app, titulo, subtitulo="Por favor espera..."):
     def _show():
@@ -54,7 +54,7 @@ def recargar_tabla(app):
         if estado not in ("OK", "IGNORADO"):
             if debe_ocultar_detalle(detalle, ignorar, umbral_aud):
                 continue
-            iid = app.tree.insert("", tk.END, values=(estado, formatear_tamano(tam_b), censurar_ruta(ruta), detalle))
+            iid = app.tree.insert("", tk.END, values=(estado, formatear_tamano(tam_b), formatear_duracion_columna(detalle), censurar_ruta(ruta), detalle))
             app.rutas_reales_tree[iid] = ruta
             errores += 1
     if analizados:

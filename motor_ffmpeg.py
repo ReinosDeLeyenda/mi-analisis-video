@@ -73,6 +73,23 @@ def detectar_saltos_audio(ruta_video, umbral_seg=15.0):
         pass
     return saltos
 
+def obtener_duracion_real_frames(ruta_video, r_frame_rate):
+    try:
+        num, den = r_frame_rate.split("/")
+        fps = float(num) / float(den) if float(den) > 0 else 0.0
+    except Exception:
+        fps = 0.0
+    if fps <= 0:
+        return 0.0, 0
+    cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "default=noprint_wrappers=1:nokey=1", ruta_video]
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=25, creationflags=subprocess_flags())
+        pkts = int((res.stdout or "0").strip())
+        if pkts > 0:
+            return pkts / fps, pkts
+    except Exception:
+        pass
+    return 0.0, 0
 def analizar_video_individual(ruta_video, tamano, paso_pct, seg_muestra, hwaccel, ignorar_micro, stop_event):
     if tamano == 0:
         return ruta_video, tamano, "CORRUPTO_VACIO", "Archivo de 0 bytes"
@@ -84,7 +101,7 @@ def analizar_video_individual(ruta_video, tamano, paso_pct, seg_muestra, hwaccel
     except Exception:
         pass
 
-    cmd_probe = ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,codec_tag_string,duration:stream_tags=DURATION,language", "-of", "json", ruta_video]
+    cmd_probe = ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,codec_tag_string,r_frame_rate,duration:stream_tags=DURATION,language", "-of", "json", ruta_video]
     try:
         res = subprocess.run(cmd_probe, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, creationflags=subprocess_flags())
         if res.returncode != 0:

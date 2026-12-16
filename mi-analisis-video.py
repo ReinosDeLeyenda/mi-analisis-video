@@ -7,7 +7,7 @@ try:
 except ImportError:
     HAS_DND = False
 
-from config_db import EXTENSIONES, GestorPersistencia, censurar_ruta, debe_ocultar_detalle, formatear_tamano
+from config_db import EXTENSIONES, GestorPersistencia, censurar_ruta, debe_ocultar_detalle, formatear_duracion_columna, formatear_tamano
 from ffmpeg_setup import asegurar_ffmpeg_en_path, ffmpeg_disponible, verificar_o_descargar_ffmpeg
 from motor_ffmpeg import analizar_video_individual
 from ui_acciones import lanzar_ondas_hilo, lanzar_pegar_audio_hilo, lanzar_reanalisis_hilo, lanzar_recorte_hilo, lanzar_reparacion_profunda_hilo
@@ -103,10 +103,10 @@ class VideoAuditorApp:
 
         f_tab = ttk.LabelFrame(main, text="Archivos con problemas (Doble clic: abrir | Clic derecho: opciones)", padding="5")
         f_tab.pack(fill=tk.BOTH, expand=True)
-        self.tree = ttk.Treeview(f_tab, columns=("estado", "tamano", "ruta", "detalle"), show="headings")
-        for col, txt, w in (("estado", "Estado", 120), ("tamano", "Tamaño", 95), ("ruta", "Ruta del Archivo", 410), ("detalle", "Detalle del Fallo", 380)):
+        self.tree = ttk.Treeview(f_tab, columns=("estado", "tamano", "duracion", "ruta", "detalle"), show="headings")
+        for col, txt, w in (("estado", "Estado", 115), ("tamano", "Tamaño", 85), ("duracion", "Duración (V / A / %)", 165), ("ruta", "Ruta del Archivo", 370), ("detalle", "Detalle del Fallo", 340)):
             self.tree.heading(col, text=txt, command=lambda c=col: self.ordenar_columna(c, False))
-            self.tree.column(col, width=w, anchor="center" if col == "estado" else ("e" if col == "tamano" else "w"))
+            self.tree.column(col, width=w, anchor="center" if col in ("estado", "duracion") else ("e" if col == "tamano" else "w"))
         sy = ttk.Scrollbar(f_tab, orient=tk.VERTICAL, command=self.tree.yview)
         self.tree.configure(yscrollcommand=sy.set)
         self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
@@ -138,6 +138,11 @@ class VideoAuditorApp:
                     return float(num) * mult
                 except Exception:
                     return -1.0
+            if col == "duracion":
+                txt = self.tree.set(iid, col)
+                import re
+                m_p = re.search(r"-([\d\.]+)%", txt)
+                return float(m_p.group(1)) if m_p else -1.0
             return self.tree.set(iid, col).lower()
 
         items = [( _clave(iid), iid ) for iid in self.tree.get_children("")]
@@ -259,7 +264,7 @@ class VideoAuditorApp:
                 comp += 1
                 if est not in ("OK", "IGNORADO") and not debe_ocultar_detalle(det, ign, umb_a):
                     err += 1
-                    self.safe_after(0, lambda e=est, r=r_res, d=det: self.rutas_reales_tree.update({self.tree.insert("", 0, values=(e, formatear_tamano(t_res), censurar_ruta(r), d)): r}))
+                    self.safe_after(0, lambda e=est, r=r_res, d=det: self.rutas_reales_tree.update({self.tree.insert("", 0, values=(e, formatear_tamano(t_res), formatear_duracion_columna(d), censurar_ruta(r), d)): r}))
 
                 txt_estado = f"Analizando: {comp} / {len(pend)} (Analizados {analizados_base}) | Fallos nuevos {err} | Fallos viejos {fallos_viejos} | Ignorados {ignorados_tot}"
                 self.safe_after(0, lambda c=comp, t=txt_estado: (self.progress.config(value=c), self.var_estado.set(t)))
@@ -323,13 +328,13 @@ class VideoAuditorApp:
 
     def exportar_csv(self):
         umb_a = int(str(self.var_umbral_audio.get()).replace("%", "") or 0)
-        filas = [(v[1], formatear_tamano(v[0]), censurar_ruta(k), v[2]) for k, v in self.db.obtener_analizados().items() if v[1] not in ("OK", "IGNORADO") and not debe_ocultar_detalle(v[2], self.var_ignorar_micro.get(), umb_a)]
+        filas = [(v[1], formatear_tamano(v[0]), formatear_duracion_columna(v[2]), censurar_ruta(k), v[2]) for k, v in self.db.obtener_analizados().items() if v[1] not in ("OK", "IGNORADO") and not debe_ocultar_detalle(v[2], self.var_ignorar_micro.get(), umb_a)]
         if not filas: return
         d = filedialog.asksaveasfilename(defaultextension=".csv", filetypes=[("CSV", "*.csv")], initialfile="reporte.csv")
         if d:
             with open(d, "w", newline="", encoding="utf-8-sig") as f:
                 w = csv.writer(f, delimiter=";")
-                w.writerow(["Estado", "Tamaño", "Ruta", "Detalle"])
+                w.writerow(["Estado", "Tamaño", "Duración (V / A / %)", "Ruta", "Detalle"])
                 w.writerows(filas)
 
 if __name__ == "__main__":

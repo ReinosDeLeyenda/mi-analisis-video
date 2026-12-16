@@ -196,3 +196,30 @@ def debe_ocultar_detalle(detalle, ignorar_micro, umbral_audio_pct):
                     continue
         return False
     return True
+def formatear_duracion_columna(detalle):
+    import re
+    # 1. Caso Audio incompleto (con o sin porcentaje previo)
+    m_aud = re.search(r"Audio \[.*?\] incompleto \((?:-[\d\.]+%,\s*)?(\d+):(\d+) vs vídeo (\d+):(\d+)\)", detalle)
+    if m_aud:
+        seg_a = int(m_aud.group(1)) * 60 + int(m_aud.group(2))
+        seg_v = int(m_aud.group(3)) * 60 + int(m_aud.group(4))
+        pct = ((seg_v - seg_a) / seg_v * 100.0) if seg_v > 0 else 0.0
+        return f"{m_aud.group(3)}:{m_aud.group(4)} / {m_aud.group(1)}:{m_aud.group(2)} (-{pct:.1f}%)"
+
+    # 2. Caso Duración de vídeo incorrecta en cabecera (Frames reales)
+    m_fr = re.search(r"Frames reales:\s*\d+\s*=\s*(\d+):(\d+) vs cabecera (\d+):(\d+)", detalle)
+    if m_fr:
+        seg_r = int(m_fr.group(1)) * 60 + int(m_fr.group(2))
+        seg_c = int(m_fr.group(3)) * 60 + int(m_fr.group(4))
+        pct = ((seg_c - seg_r) / seg_c * 100.0) if seg_c > 0 else 0.0
+        return f"{m_fr.group(3)}:{m_fr.group(4)} / {m_fr.group(1)}:{m_fr.group(2)} (-{pct:.1f}%)"
+
+    # 3. Caso Vídeo truncado al final
+    m_tr = re.search(r"corte en (\d+):(\d+) vs cabecera (\d+):(\d+)", detalle)
+    if m_tr:
+        seg_r = int(m_tr.group(1)) * 60 + int(m_tr.group(2))
+        seg_c = int(m_tr.group(3)) * 60 + int(m_tr.group(4))
+        pct = ((seg_c - seg_r) / seg_c * 100.0) if seg_c > 0 else 0.0
+        return f"{m_tr.group(3)}:{m_tr.group(4)} / {m_tr.group(1)}:{m_tr.group(2)} (-{pct:.1f}%)"
+
+    return "—"
