@@ -1,4 +1,4 @@
-from ui_acciones_analisis import lanzar_ondas_hilo, lanzar_reanalisis_hilo
+from ui_acciones_analisis import lanzar_ondas_hilo, lanzar_reanalisis_hilo, lanzar_reanalisis_postcreditos_hilo
 from ui_acciones_audio import (
     _ejecutar_borrado_pista,
     _elegir_pista_donante_ui,

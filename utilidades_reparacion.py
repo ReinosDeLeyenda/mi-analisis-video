@@ -55,23 +55,61 @@ def _validar_y_reemplazar_con_bak(ruta_original, ruta_temp, dur_esperada=0.0):
 
 
 def verificar_negro_desde(ruta_video, seg_corte, dur_total):
-    tramo = dur_total - seg_corte
-    if tramo < 5:
-        return True, ""
-    puntos = [seg_corte + tramo * 0.15, seg_corte + tramo * 0.50, seg_corte + tramo * 0.85]
-    negros, validos = 0, 0
-    for t_chk in puntos:
-        if t_chk >= dur_total - 1:
-            continue
-        cmd = ["ffmpeg", "-v", "info", "-ss", f"{t_chk:.2f}", "-i", ruta_video, "-frames:v", "1", "-vf", "blackframe=amount=98:threshold=32", "-f", "null", "-"]
-        try:
-            res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=12, creationflags=subprocess_flags())
-            validos += 1
-            if "pblack:" in (res.stderr or ""):
-                negros += 1
-        except Exception:
-            pass
+    tramo = max(1.0, dur_total - seg_corte)
     m_c, s_c = divmod(int(seg_corte), 60)
+
+    def _es_frame_negro(t_pos):
+        cmd = [
+            "ffmpeg", "-v", "info", "-ss", f"{t_pos:.2f}", "-i", ruta_video,
+            "-frames:v", "1", "-vf", "blackdetect=d=0.01:pic_th=0.90:pix_th=0.15",
+            "-f", "null", "-"
+        ]
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10, creationflags=subprocess_flags())
+            err = res.stderr or ""
+            if "Output file is empty" in err or "frame=    0" in err or "frame=0" in err:
+                return True
+            return "black_start" in err
+        except Exception:
+            return None
+
+    # 1. Comprobar primero el tramo inmediato tras el fin del audio (0s a +35s) para detectar negro post-créditos
+    offsets_inmediatos = [off for off in (1.5, 6.0, 12.0, 20.0, 30.0) if (seg_corte + off) < (dur_total - 0.5)]
+    negros_seguidos_inicio = 0
+    dur_negro_inicial = 0.0
+    for off in offsets_inmediatos:
+        st = _es_frame_negro(seg_corte + off)
+        if st is True:
+            negros_seguidos_inicio += 1
+            dur_negro_inicial = off
+        elif st is False:
+            break
+
+    # 2. Comprobar 6 puntos repartidos por todo el tramo sobrante
+    puntos = [seg_corte + tramo * f for f in (0.05, 0.22, 0.40, 0.60, 0.80, 0.95) if (seg_corte + tramo * f) < (dur_total - 0.5)]
+    if not puntos:
+        puntos = [max(0.0, dur_total - 1.0)]
+
+    negros, validos = 0, 0
+    for t_pos in puntos:
+        st = _es_frame_negro(t_pos)
+        if st is not None:
+            validos += 1
+            if st is True:
+                negros += 1
+
     if validos > 0 and negros == validos:
         return True, f"\n\n✅ A partir de {m_c}:{s_c:02d} todo está en negro."
-    return False, f"\n\n🛑 ¡PELIGRO! Después de {m_c}:{s_c:02d} HAY IMAGEN ACTIVA (no está en negro).\nSi recortas perderás contenido del episodio (usa 'Pegar audio' si tienes otra pista completa)."
+
+    if dur_negro_inicial >= 12.0 and negros_seguidos_inicio >= 2:
+        return False, (
+            f"\n\n⚠️ GRAN FRAGMENTO EN NEGRO TRAS FIN DE AUDIO + IMAGEN TARDÍA:\n"
+            f"Justo después de {m_c}:{s_c:02d} hay al menos {int(dur_negro_inicial)}s seguidos en negro "
+            f"antes de aparecer imagen tardía/congelada al final (típico fotograma bugeado tras los créditos).\n"
+            f"Es muy probable que SÍ puedas recortar en {m_c}:{s_c:02d} sin perder contenido."
+        )
+
+    return False, (
+        f"\n\n🛑 ¡PELIGRO! Después de {m_c}:{s_c:02d} HAY IMAGEN ACTIVA inmediata (no está en negro).\n"
+        f"Si recortas perderás contenido del episodio (usa 'Pegar audio' si tienes otra pista completa)."
+    )

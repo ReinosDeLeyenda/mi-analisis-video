@@ -3,6 +3,7 @@ from ui_acciones import (
     lanzar_ondas_hilo,
     lanzar_pegar_audio_hilo,
     lanzar_reanalisis_hilo,
+    lanzar_reanalisis_postcreditos_hilo,
     lanzar_recorte_hilo,
     lanzar_reparacion_profunda_hilo,
 )
@@ -233,3 +234,8 @@ def copiar_problemas_seleccionados(app):
         app.root.clipboard_clear()
         app.root.clipboard_append("\n".join(lineas))
         app.actualizar_estado_ui(f"📋 Copiado(s) {len(lineas)} problema(s) al portapapeles.")
+
+def reanalizar_postcreditos_seleccionado(app):
+    sel = app.tree.selection()
+    if sel:
+        lanzar_reanalisis_postcreditos_hilo(app, [(i, app._ruta_fila(i)) for i in sel])

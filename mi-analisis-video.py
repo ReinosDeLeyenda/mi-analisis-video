@@ -237,6 +237,7 @@ class VideoAuditorApp:
     def iniciar_recortar_video(self, rutas): return ui_tabla.iniciar_recortar_video(self, rutas)
     def iniciar_pegar_audio(self, ruta): return ui_tabla.iniciar_pegar_audio(self, ruta)
     def reanalizar_seleccionado(self): return ui_tabla.reanalizar_seleccionado(self)
+    def reanalizar_postcreditos_seleccionado(self): return ui_tabla.reanalizar_postcreditos_seleccionado(self)
     def ignorar_directorio_seleccionado(self): return ui_tabla.ignorar_directorio_seleccionado(self)
     def ignorar_seleccionado(self): return ui_tabla.ignorar_seleccionado(self)
     def exportar_csv(self): return ui_tabla.exportar_csv(self)
