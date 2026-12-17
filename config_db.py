@@ -157,7 +157,7 @@ class GestorPersistencia:
             pass
 
     def guardar_metadatos_media(self, ruta, duracion, resolucion, idiomas):
-        with self.lock, sqlite3.connect(self.db_path) as conn:
+        with self.db_lock, sqlite3.connect(DB_FILE) as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO metadatos_media (ruta, duracion, resolucion, idiomas) VALUES (?, ?, ?, ?)",
                 (ruta, duracion, resolucion, idiomas)
@@ -208,10 +208,15 @@ def debe_ocultar_detalle(detalle, ignorar_micro, umbral_audio_pct):
     for p in partes:
         if ignorar_micro and (any(m.lower() in p.lower() for m in MICRO_ERRORES) or ("invalid nal unit size" in p.lower() and detalle.lower().count("invalid nal unit size") == 1)):
             continue
-        m_aud = re.search(r"Audio \[.*?\] incompleto \((?:-[\d\.]+%,\s*)?(\d+):(\d+) vs vídeo (\d+):(\d+)\)", p)
+        if p.startswith("Post-audio:") and any("Audio [" in x and "incompleto" in x for x in partes):
+            continue
+        m_aud = re.search(r"Audio \[.*?\] incompleto \((?:-[\d\.]+%,\s*)?(\d+:\d+(?::\d+)?) vs vídeo (\d+:\d+(?::\d+)?)", p)
         if m_aud and umbral_audio_pct > 0:
-            dur_a = int(m_aud.group(1)) * 60 + int(m_aud.group(2))
-            dur_v = int(m_aud.group(3)) * 60 + int(m_aud.group(4))
+            def _a_seg(ts):
+                pts = [int(x) for x in ts.split(":")]
+                return pts[0]*3600 + pts[1]*60 + pts[2] if len(pts) == 3 else pts[0]*60 + pts[1]
+            dur_a = _a_seg(m_aud.group(1))
+            dur_v = _a_seg(m_aud.group(2))
             if dur_v > 0:
                 pct_falta = ((dur_v - dur_a) / dur_v) * 100.0
                 if pct_falta <= umbral_audio_pct:

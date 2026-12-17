@@ -36,9 +36,7 @@ def lanzar_reanalisis_hilo(app, items):
         for iid, ruta in items:
             actualizar_overlay(app, f"Analizando {os.path.basename(ruta)}...")
             if not os.path.exists(ruta):
-                app.db.eliminar_registro(ruta)
-                app.root.after(0, lambda i=iid: app.tree.delete(i) if app.tree.exists(i) else None)
-                rep += 1
+                no_disp += 1
                 continue
             tam = os.path.getsize(ruta) if os.path.exists(ruta) else -1
             res = analizar_video_individual(ruta, tam, pct, seg, hw, ign, threading.Event())
@@ -52,7 +50,8 @@ def lanzar_reanalisis_hilo(app, items):
                 else:
                     app.root.after(0, lambda i=iid, e=est, r=censurar_ruta(ruta), d=det: app.tree.item(i, values=(formatear_estado_visual(e, d), formatear_tamano(tam), formatear_duracion_columna(d), r, d), tags=(clasificar_severidad(e, d),)))
         ocultar_overlay(app)
-        app.actualizar_estado_ui(f"Reanalisis completado: {rep}/{len(items)} reparados.")
+        extra_nd = f" | {no_disp} no disponible(s) (unidad desconectada, conservados)" if no_disp > 0 else ""
+        app.actualizar_estado_ui(f"Reanalisis completado: {rep}/{len(items)} reparados{extra_nd}.")
     threading.Thread(target=_run, daemon=True).start()
 # === FIN ACCIÓN ===
 

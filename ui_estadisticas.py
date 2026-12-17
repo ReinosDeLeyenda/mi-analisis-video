@@ -4,7 +4,7 @@ import sqlite3
 import tkinter as tk
 from collections import Counter, defaultdict
 from tkinter import ttk
-from config_db import censurar_ruta, formatear_tamano
+from config_db import DB_FILE, censurar_ruta, formatear_tamano
 from ui_tema import obtener_paleta
 
 def _desglosar_tiempo(total_seg):
@@ -35,7 +35,7 @@ def abrir_ventana_estadisticas(app):
     txt.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
     scroll.pack(side=tk.RIGHT, fill=tk.Y)
 
-    db_path = os.path.abspath(getattr(app.db, "db_path", "progreso_auditor.db"))
+    db_path = os.path.abspath(getattr(app.db, "db_path", DB_FILE))
     total_archivos = 0
     total_bytes = 0
     bytes_con_dur = 0
