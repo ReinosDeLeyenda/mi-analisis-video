@@ -1,4 +1,5 @@
-﻿import json
+﻿import sys
+import json
 import os
 import re
 import shutil
@@ -50,7 +51,7 @@ def _validar_y_reemplazar_con_bak(ruta_original, ruta_temp, dur_esperada=0.0):
         tiene_v = any(s.get("codec_type") == "video" for s in streams)
         if not tiene_v or dur_nueva <= 1.0:
             return False, "El archivo generado carece de pista de vídeo o duración válida."
-        if dur_esperada > 15 and dur_nueva < (dur_esperada - 5.0):
+        if dur_esperada > 15 and (dur_nueva < (dur_esperada - 5.0) or dur_nueva > (dur_esperada + 5.0)):
             return False, f"Duración resultante ({dur_nueva:.1f}s) menor a la esperada ({dur_esperada:.1f}s)."
     except Exception as ex:
         return False, f"Error validando integridad: {ex}"
@@ -137,7 +138,7 @@ def lanzar_recorte_hilo(app, rutas):
                 if (dur_vid - fin_audio) > 5:
                     from motor_ffmpeg import obtener_duracion_real_frames
                     dur_fr_chk, _ = obtener_duracion_real_frames(ruta_video, videos[0].get("r_frame_rate", "25/1")) if videos else (0.0, 0)
-                    if (10 < dur_pista_v <= (fin_audio + 5)) or (10 < dur_fr_chk <= (fin_audio + 12)):
+                    if (10 < dur_pista_v <= (fin_audio + 5)) or (10 < dur_fr_chk <= (fin_audio + 2.5)):
                         es_negro, msg_vis = True, f"\n\n✅ La pista de vídeo ya termina en {int(dur_pista_v//60)}:{int(dur_pista_v%60):02d} (el exceso hasta {int(dur_vid//60)}:{int(dur_vid%60):02d} es segmento corrupto o cabecera falsa)."
                     else:
                         actualizar_overlay(app, f"Comprobando imagen post-audio en {nombre}...")
@@ -293,16 +294,37 @@ def lanzar_recorte_hilo(app, rutas):
 # === FIN ACCIÓN ===
 
 
+def _buscar_mkvmerge():
+    ruta_path = shutil.which("mkvmerge")
+    if ruta_path:
+        return ruta_path
+    base_dir = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
+    candidatos = [
+        os.path.join(base_dir, "mkvmerge.exe"),
+        os.path.join(base_dir, "mkvmerge"),
+        r"C:\Program Files\MKVToolNix\mkvmerge.exe",
+        r"C:\Program Files (x86)\MKVToolNix\mkvmerge.exe",
+    ]
+    for cand in candidatos:
+        if os.path.isfile(cand):
+            return cand
+    return None
+
 def lanzar_reparacion_profunda_hilo(app, rutas):
     if not rutas:
         return
-    ruta_mkvmerge = shutil.which("mkvmerge") or (os.path.join(os.path.dirname(os.path.abspath(__file__)), "mkvmerge.exe") if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "mkvmerge.exe")) else None)
-    motor_txt = "MKVToolNix (mkvmerge, B-frames 100% seguros)" if ruta_mkvmerge else "FFmpeg (Aviso: mkvmerge.exe no detectado en PATH)"
+    ruta_mkvmerge = _buscar_mkvmerge()
+    if not ruta_mkvmerge:
+        messagebox.showwarning(
+            "MKVToolNix (mkvmerge) necesario",
+            "Para reconstruir vídeos con B-frames sin desordenar fotogramas es necesario tener instalado MKVToolNix (mkvmerge.exe).\n\n"
+            "Instala MKVToolNix o coloca mkvmerge.exe en la misma carpeta del programa y vuelve a intentarlo."
+        )
+        return
 
     if not messagebox.askyesno(
         "Confirmar Reparación Profunda",
-        f"Se va a reconstruir el contenedor y marcas de tiempo de {len(rutas)} archivo(s).\n\n"
-        f"• Motor: {motor_txt}\n"
+        f"Se va a reconstruir el contenedor y marcas de tiempo de {len(rutas)} archivo(s) usando MKVToolNix (mkvmerge).\n\n"
         "• Se conservarán idiomas, subtítulos (incluidos PGS) y fuentes adjuntas.\n"
         "• Cada archivo original se conservará como copia de seguridad (.bak sin sobrescribir).\n\n"
         "¿Deseas continuar?"
@@ -328,7 +350,6 @@ def lanzar_reparacion_profunda_hilo(app, rutas):
                 streams = datos.get("streams", list())
                 videos = [s for s in streams if s.get("codec_type") == "video"]
                 audios = [s for s in streams if s.get("codec_type") == "audio"]
-                subs = [s for s in streams if s.get("codec_type") == "subtitle"]
 
                 if not videos:
                     fallos_rep.append(f"{nombre}: sin pista de vídeo")
@@ -352,68 +373,56 @@ def lanzar_reparacion_profunda_hilo(app, rutas):
                 ext_raw = {"hevc": ".hevc", "h265": ".hevc", "mpeg4": ".m4v", "mpeg2video": ".m2v"}.get(v_codec, ".h264")
                 pid = os.getpid()
                 raw_v = os.path.join(temp_dir, f"rep_raw_{pid}{ext_raw}")
+                tmp_mkv = os.path.join(temp_dir, f"rep_mkv_{pid}.mkv")
                 tmp_out = os.path.join(os.path.dirname(ruta_video), f"TEMP_REPARADO_{os.path.splitext(nombre)[0]}.mkv")
 
-                for p_clean in (raw_v, tmp_out):
+                for p_clean in (raw_v, tmp_mkv, tmp_out):
                     if os.path.exists(p_clean):
                         try: os.remove(p_clean)
                         except Exception: pass
 
                 # 1. Extraer flujo crudo de vídeo
-                actualizar_overlay(app, f"[1/2] Extrayendo flujo crudo ({v_codec}) de {nombre}...")
+                actualizar_overlay(app, f"[1/3] Extrayendo flujo crudo ({v_codec}) de {nombre}...")
                 r1 = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", ruta_video, "-map", "0:v:0", "-c:v", "copy", raw_v], capture_output=True, text=True, timeout=180, creationflags=subprocess_flags())
                 if r1.returncode != 0 or not os.path.exists(raw_v):
                     fallos_rep.append(f"{nombre}: fallo extrayendo flujo {v_codec}")
                     continue
 
-                exito_mux = False
-                if ruta_mkvmerge:
-                    # 2A. Reconstrucción óptima con mkvmerge (calcula PTS y DTS reales de B-frames y conserva todo del original con -D)
-                    actualizar_overlay(app, f"[2/2] Reconstruyendo con mkvmerge ({fps}p) {nombre}...")
-                    cmd_mkv = [ruta_mkvmerge, "-o", tmp_out, "--default-duration", f"0:{fps}p", raw_v, "-D", ruta_video]
-                    if dur_obj > 10 and dur_cont > (dur_obj + 5):
-                        h_c, rem_c = divmod(int(dur_obj), 3600)
-                        m_c, s_c = divmod(rem_c, 60)
-                        cmd_mkv.extend(["--split", f"parts:00:00:00-{h_c:02d}:{m_c:02d}:{s_c:02d}"])
-                    r_mkv = subprocess.run(cmd_mkv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240, creationflags=subprocess_flags())
-                    if os.path.exists(raw_v):
-                        try: os.remove(raw_v)
-                        except Exception: pass
-                    # mkvmerge devuelve 0 (OK) o 1 (warnings benignos)
-                    if r_mkv.returncode in (0, 1) and os.path.exists(tmp_out):
-                        exito_mux = True
-                    else:
-                        err_m = (r_mkv.stdout or r_mkv.stderr or "Error mkvmerge")[:200]
-                        fallos_rep.append(f"{nombre}: {err_m}")
-                else:
-                    # 2B. Respaldo con FFmpeg si mkvmerge no está disponible
-                    actualizar_overlay(app, f"[2/2] Reconstruyendo con FFmpeg {nombre}...")
-                    bsf_ts = f"setts=dts=N/({fps})/TB"
-                    cmd_ff = ["ffmpeg", "-y", "-v", "error", "-fflags", "+genpts", "-r", fps, "-i", raw_v, "-i", ruta_video, "-map", "0:v:0", "-map", "1:a?", "-map", "1:s?", "-map", "1:t?", "-map_metadata", "1", "-map_chapters", "1", "-c", "copy", "-bsf:v", bsf_ts]
-                    if dur_obj > 10:
-                        cmd_ff.extend(["-t", f"{dur_obj:.2f}"])
-                    cmd_ff.append(tmp_out)
-                    r_ff = subprocess.run(cmd_ff, capture_output=True, text=True, timeout=240, creationflags=subprocess_flags())
-                    if os.path.exists(raw_v):
-                        try: os.remove(raw_v)
-                        except Exception: pass
-                    if r_ff.returncode == 0 and os.path.exists(tmp_out):
-                        exito_mux = True
-                    else:
-                        fallos_rep.append(f"{nombre}: error empaquetando con FFmpeg")
-
-                if exito_mux:
-                    ok_val, info_val = _validar_y_reemplazar_con_bak(ruta_video, tmp_out, dur_obj)
-                    if ok_val:
-                        reparados += 1
-                    else:
-                        if os.path.exists(tmp_out):
-                            try: os.remove(tmp_out)
-                            except Exception: pass
-                        fallos_rep.append(f"{nombre}: {info_val}")
-                elif os.path.exists(tmp_out):
-                    try: os.remove(tmp_out)
+                # 2. Reconstruir marcas de tiempo limpias (B-frames seguros) con mkvmerge sin --split
+                actualizar_overlay(app, f"[2/3] Reconstruyendo marcas de tiempo con mkvmerge ({fps}p) {nombre}...")
+                cmd_mkv = [ruta_mkvmerge, "-o", tmp_mkv, "--default-duration", f"0:{fps}p", raw_v, "-D", ruta_video]
+                r_mkv = subprocess.run(cmd_mkv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240, creationflags=subprocess_flags())
+                if os.path.exists(raw_v):
+                    try: os.remove(raw_v)
                     except Exception: pass
+
+                if r_mkv.returncode not in (0, 1) or not os.path.exists(tmp_mkv):
+                    err_m = (r_mkv.stdout or r_mkv.stderr or "Error mkvmerge")[:200]
+                    fallos_rep.append(f"{nombre}: {err_m}")
+                    continue
+
+                # 3. Si el contenedor o audio sobrante dura más que dur_obj, recortar exacto con ffmpeg -t
+                actualizar_overlay(app, f"[3/3] Ajustando duración final y verificando {nombre}...")
+                if dur_obj > 10 and dur_cont > (dur_obj + 3.0):
+                    cmd_cut = ["ffmpeg", "-y", "-v", "error", "-i", tmp_mkv, "-t", f"{dur_obj:.2f}", "-map", "0", "-map_metadata", "0", "-map_chapters", "0", "-c", "copy", tmp_out]
+                    r_cut = subprocess.run(cmd_cut, capture_output=True, text=True, timeout=180, creationflags=subprocess_flags())
+                    if os.path.exists(tmp_mkv):
+                        try: os.remove(tmp_mkv)
+                        except Exception: pass
+                    if r_cut.returncode != 0 or not os.path.exists(tmp_out):
+                        fallos_rep.append(f"{nombre}: error recortando duración final tras mkvmerge")
+                        continue
+                else:
+                    os.replace(tmp_mkv, tmp_out)
+
+                ok_val, info_val = _validar_y_reemplazar_con_bak(ruta_video, tmp_out, dur_obj)
+                if ok_val:
+                    reparados += 1
+                else:
+                    if os.path.exists(tmp_out):
+                        try: os.remove(tmp_out)
+                        except Exception: pass
+                    fallos_rep.append(f"{nombre}: {info_val}")
         finally:
             ocultar_overlay(app)
 
