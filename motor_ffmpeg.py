@@ -237,10 +237,13 @@ def analizar_video_individual(ruta_video, tamano, paso_pct, seg_muestra, hwaccel
             if dur_v_real > 10 and (duracion - dur_v_real) > 10 and (abs(dur_v_real - max_audio) <= 15 or abs(dur_v_real - min_audio_ok) <= 15):
                 # Verificar con ffmpeg que realmente no existen fotogramas tras dur_v_real (evita falsos positivos en VFR / r_frame_rate doble)
                 cmd_vfr = ["ffmpeg", "-v", "info", "-ss", f"{dur_v_real + 8.0:.2f}", "-i", ruta_video, "-t", "2", "-f", "null", "-"]
-                res_vfr = subprocess.run(cmd_vfr, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15, creationflags=subprocess_flags())
-                err_vfr = res_vfr.stderr or ""
-                if "Output file is empty" not in err_vfr and not re.search(r"frame=\s*0\b", err_vfr):
-                    dur_v_real = duracion
+                try:
+                    res_vfr = subprocess.run(cmd_vfr, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15, creationflags=subprocess_flags())
+                    err_vfr = res_vfr.stderr or ""
+                    if "Output file is empty" not in err_vfr and not re.search(r"frame=\s*0\b", err_vfr):
+                        dur_v_real = duracion
+                except subprocess.TimeoutExpired:
+                    pass
             if dur_v_real > 10 and (duracion - dur_v_real) > 10 and (abs(dur_v_real - max_audio) <= 15 or abs(dur_v_real - min_audio_ok) <= 15):
                 extra_fr = f" [{total_frames} frames]" if total_frames > 0 else ""
                 pct_perdido = ((duracion - dur_v_real) / duracion) * 100.0
@@ -251,15 +254,18 @@ def analizar_video_individual(ruta_video, tamano, paso_pct, seg_muestra, hwaccel
                 duracion = dur_v_real
             elif (duracion - max_audio) > 10:
                 cmd_fin = ["ffmpeg", "-v", "error", "-ss", str(max_audio + 5), "-i", ruta_video, "-t", "2", "-f", "null", "-"]
-                res_fin = subprocess.run(cmd_fin, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, creationflags=subprocess_flags())
-                if res_fin.returncode != 0 or (res_fin.stderr or "").strip():
-                    problemas.append(f"Vídeo truncado/corrupto al final (corte en {fmt_hms(max_audio)} vs cabecera {fmt_hms(duracion)})")
-                else:
-                    info_post = analizar_contenido_post_audio(ruta_video, max_audio, duracion)
-                    for lang, dur_a in audios_info:
-                        if dur_a > 0 and (duracion - dur_a) > 10:
-                            pct_f = ((duracion - dur_a) / duracion) * 100.0
-                            problemas.append(f"Audio [{lang}] incompleto (-{pct_f:.1f}%, {fmt_hms(dur_a)} vs vídeo {fmt_hms(duracion)}{info_post})")
+                try:
+                    res_fin = subprocess.run(cmd_fin, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, creationflags=subprocess_flags())
+                    if res_fin.returncode != 0 or (res_fin.stderr or "").strip():
+                        problemas.append(f"Vídeo truncado/corrupto al final (corte en {fmt_hms(max_audio)} vs cabecera {fmt_hms(duracion)})")
+                    else:
+                        info_post = analizar_contenido_post_audio(ruta_video, max_audio, duracion)
+                        for lang, dur_a in audios_info:
+                            if dur_a > 0 and (duracion - dur_a) > 10:
+                                pct_f = ((duracion - dur_a) / duracion) * 100.0
+                                problemas.append(f"Audio [{lang}] incompleto (-{pct_f:.1f}%, {fmt_hms(dur_a)} vs vídeo {fmt_hms(duracion)}{info_post})")
+                except subprocess.TimeoutExpired:
+                    problemas.append(f"Timeout comprobando tramo final tras {fmt_hms(max_audio)}")
             else:
                 for lang, dur_a in audios_info:
                     if dur_a > 0 and (duracion - dur_a) > 10:
