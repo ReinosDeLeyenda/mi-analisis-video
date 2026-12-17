@@ -1,4 +1,4 @@
-﻿name: Compilar y Publicar Release (Win / Mac / Linux)
+name: Compilar y Publicar Release (Win / Mac / Linux)
 
 on:
   push:
@@ -80,19 +80,15 @@ jobs:
           cd dist
           zip -r "${{ matrix.name }}.zip" "${{ matrix.name }}.app"
 
-      - name: Instalar FFmpeg en Windows
-        if: matrix.os == 'windows-latest'
-        uses: FedericoCarboni/setup-ffmpeg@v3
-        with:
-          ffmpeg-version: release
-
-      - name: Empaquetar paquete opcional FFmpeg + FFprobe (Windows)
+      - name: Descargar y empaquetar FFmpeg + FFprobe (Windows)
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
-          $ffDir = Split-Path (Get-Command ffmpeg).Source
+          $url = (@("https:/", "github.com", "BtbN", "FFmpeg-Builds", "releases", "download", "latest", "ffmpeg-master-latest-win64-gpl.zip") -join "/")
+          Invoke-WebRequest -Uri $url -OutFile "ffmpeg-btbn.zip"
+          Expand-Archive -Path "ffmpeg-btbn.zip" -DestinationPath "ffmpeg-ext" -Force
           New-Item -ItemType Directory -Force -Path "ffmpeg-pack" | Out-Null
-          Copy-Item "$ffDir\ffmpeg.exe", "$ffDir\ffprobe.exe" -Destination "ffmpeg-pack"
+          Get-ChildItem -Path "ffmpeg-ext" -Recurse -Include "ffmpeg.exe","ffprobe.exe" | Copy-Item -Destination "ffmpeg-pack"
           Compress-Archive -Path "ffmpeg-pack\*" -DestinationPath "dist\ffmpeg-windows-x64.zip" -Force
 
       - name: Subir artefacto compilado

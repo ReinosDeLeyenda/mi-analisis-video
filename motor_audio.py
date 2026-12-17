@@ -206,7 +206,7 @@ def analizar_mejor_pista_donante(ruta_video, idx_corta, indices_candidatas, t_co
     motivo_ganador = next((d["motivo"] for d in detalles if d["idx"] == mejor_idx), "")
     return mejor_idx, detalles, motivo_ganador
 
-def comparar_voces_dos_videos(ruta1, ruta2, pct_video=20):
+def comparar_voces_dos_videos(ruta1, ruta2, pct_video=20, margen_desfase=45.0):
     import concurrent.futures
     pct = max(10, min(100, int(pct_video or 20)))
 
@@ -226,8 +226,10 @@ def comparar_voces_dos_videos(ruta1, ruta2, pct_video=20):
         return []
 
     dur_comun = min(dur1, dur2)
-    margen_desfase = 15.0
-    seg_muestra = 25.0
+    # Factor de escala temporal para absorber PAL speedup (25fps vs 23.976fps) o cortes de intro
+    ratio_dur = (dur2 / dur1) if (dur1 > 30 and dur2 > 30 and 0.90 <= (dur2 / dur1) <= 1.11) else 1.0
+    seg_muestra = 30.0 if pct >= 100 else 25.0
+
     if dur_comun <= 35.0:
         seg_muestra = max(5.0, dur_comun * 0.8)
         puntos = [0.0]
@@ -236,7 +238,7 @@ def comparar_voces_dos_videos(ruta1, ruta2, pct_video=20):
         puntos = [k * seg_muestra for k in range(n_muestras)]
     else:
         tiempo_obj = dur_comun * (pct / 100.0)
-        n_muestras = max(2, int(round(tiempo_obj / seg_muestra)))
+        n_muestras = max(3, int(round(tiempo_obj / seg_muestra)))
         paso = (dur_comun - seg_muestra) / float(n_muestras + 1)
         puntos = [paso * (k + 1) for k in range(n_muestras)]
 
@@ -248,11 +250,10 @@ def comparar_voces_dos_videos(ruta1, ruta2, pct_video=20):
             "-ac", "1", "-ar", "8000", "-f", "s16le", "-"
         ]
         try:
-            rf = subprocess.run(cmd, capture_output=True, timeout=25, creationflags=subprocess_flags())
+            rf = subprocess.run(cmd, capture_output=True, timeout=30, creationflags=subprocess_flags())
             if rf.returncode == 0 and len(rf.stdout) >= 1600:
                 n = len(rf.stdout) // 2
                 m = struct.unpack(f"<{n}h", rf.stdout[:n * 2])
-                # Bloques de 100 ms (800 muestras a 8000 Hz)
                 return [math.sqrt(sum(x * x for x in m[i:i + 800]) / 800.0) for i in range(0, n - 800, 800)]
         except Exception:
             pass
@@ -265,7 +266,6 @@ def comparar_voces_dos_videos(ruta1, ruta2, pct_video=20):
         ma = sum(a) / na
         da = [x - ma for x in a]
         den_a = math.sqrt(sum(x * x for x in da))
-        # Si el fragmento es silencio plano, descartarlo
         if den_a < 50.0:
             return None
 
@@ -287,7 +287,6 @@ def comparar_voces_dos_videos(ruta1, ruta2, pct_video=20):
                     mejor = r
         return max(0.0, min(100.0, mejor * 100.0)) if mejor >= 0 else None
 
-    # Extraer todas las muestras en paralelo (V1 exacto, V2 con margen +-15s para absorber desfases/intros)
     tareas = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
         for i in range(len(auds1)):
@@ -295,8 +294,9 @@ def comparar_voces_dos_videos(ruta1, ruta2, pct_video=20):
                 tareas[("v1", i, k)] = ex.submit(_extraer_env, ruta1, i, t0, seg_muestra)
         for j in range(len(auds2)):
             for k, t0 in enumerate(puntos):
-                t_ini_2 = max(0.0, t0 - margen_desfase)
-                dur_ext_2 = seg_muestra + (t0 - t_ini_2) + margen_desfase
+                t_centro_2 = t0 * ratio_dur
+                t_ini_2 = max(0.0, t_centro_2 - margen_desfase)
+                dur_ext_2 = seg_muestra + (t_centro_2 - t_ini_2) + margen_desfase
                 tareas[("v2", j, k)] = ex.submit(_extraer_env, ruta2, j, t_ini_2, dur_ext_2)
 
     datos_env = {clave: fut.result() for clave, fut in tareas.items()}
@@ -312,12 +312,11 @@ def comparar_voces_dos_videos(ruta1, ruta2, pct_video=20):
                 if s_val is not None:
                     sims.append(s_val)
             if sims:
-                # Promediar el 75% superior de muestras válidas para ignorar cortes puntuales de escenas
                 sims.sort(reverse=True)
-                top_n = max(1, int(len(sims) * 0.75))
+                top_n = max(1, int(len(sims) * 0.70))
                 sim = sum(sims[:top_n]) / top_n
             else:
                 sim = 0.0
-            estado = "Mismo idioma" if sim >= 82.0 else ("Posible mismo idioma (distinto montaje)" if sim >= 74.0 else "Idioma distinto")
+            estado = "Mismo idioma" if sim >= 80.0 else ("Posible mismo idioma (distinto montaje)" if sim >= 72.0 else "Idioma distinto")
             resultados.append((i, l1, j, l2, sim, estado))
     return resultados

@@ -122,13 +122,13 @@ def _renderizar_ondas_en_frame(parent, item_onda, pal):
         tit = f" [{p['title']}]" if p.get("title") else ""
         etq_p = p.get("etiqueta") or f"Audio #{p.get('a_idx', 0)+1} [{str(p.get('lang', 'UND')).upper()}{tit}]"
         ttk.Label(parent, text=f"{etq_p}:", font=("Segoe UI", 8, "bold")).pack(anchor="w")
-        cv = tk.Canvas(parent, height=64, bg=pal["panel"], highlightthickness=1, highlightbackground=pal["border"])
+        cv = tk.Canvas(parent, height=52, bg=pal["panel"], highlightthickness=1, highlightbackground=pal["border"])
         cv.pack(fill=tk.X, pady=(1, 4))
         pil_img = Image.open(p["img_path"]) if p.get("img_path") and os.path.exists(p["img_path"]) else None
 
         def _draw_a(ev, canvas=cv, img=pil_img, pista=p, d_tot=dur_seg, saltos=saltos_vid):
             canvas.delete("all")
-            w, h = max(100, ev.width - 8), 46
+            w, h = max(100, ev.width - 8), 36
             if img is not None:
                 ratio = (pista["dur_pista"] / d_tot) if (pista["es_corta"] and d_tot > 0) else 1.0
                 w_onda = max(6, int(w * ratio))
@@ -265,7 +265,8 @@ def _mostrar_ventana_comparacion(app, d1, d2, onda1=None, onda2=None, res_voces=
     resumen_txt = "\n".join(notas) if notas else "• Ambos archivos tienen duración, resolución y pistas equivalentes."
     lbl_res = ttk.LabelFrame(frm, text="💡 Resumen Comparativo", padding="8")
     lbl_res.pack(fill=tk.X, pady=(0, 8))
-    ttk.Label(lbl_res, text=resumen_txt, font=("Segoe UI", 9, "bold"), foreground="#1f77b4", justify=tk.LEFT).pack(anchor="w")
+    lbl_resumen_txt = ttk.Label(lbl_res, text=resumen_txt, font=("Segoe UI", 9, "bold"), foreground="#1f77b4", justify=tk.LEFT)
+    lbl_resumen_txt.pack(anchor="w")
 
     grid = ttk.Frame(frm)
     grid.pack(fill=tk.BOTH, expand=True)
@@ -277,7 +278,7 @@ def _mostrar_ventana_comparacion(app, d1, d2, onda1=None, onda2=None, res_voces=
         panel = ttk.LabelFrame(grid, text=titulo_col, padding="8")
         panel.grid(row=0, column=col_idx, sticky="nsew", padx=(0 if col_idx == 0 else 5, 5 if col_idx == 0 else 0))
 
-        txt = tk.Text(panel, height=13, wrap=tk.WORD, font=("Consolas", 9), bg=pal["panel"], fg=pal["fg"], relief=tk.FLAT, padx=6, pady=6)
+        txt = tk.Text(panel, height=9, wrap=tk.WORD, font=("Consolas", 9), bg=pal["panel"], fg=pal["fg"], relief=tk.FLAT, padx=6, pady=6)
         txt.pack(fill=tk.X, pady=(0, 6))
 
         br_kbps = f"{d['br_tot'] // 1000} kbps" if d["br_tot"] > 0 else "N/D"
@@ -332,5 +333,36 @@ def _mostrar_ventana_comparacion(app, d1, d2, onda1=None, onda2=None, res_voces=
                     command=lambda r_o=d2["ruta"], ia_o=i2, r_d=d1["ruta"], ia_d=i1, lg=etq_lang: _ejecutar_trasplante_audio(app, r_o, ia_o, r_d, ia_d, f"Audio [{lg}]")
                 ).pack(side=tk.LEFT, padx=(0, 6))
 
+    def _reanalizar_voces_100():
+        mostrar_overlay(app, "Reanalizando voces (100% profundo)", "Comparando el 100% del metraje con margen ampliado (±90s)...")
+        def _wrk():
+            try:
+                nuevas_voces = comparar_voces_dos_videos(d1["ruta"], d2["ruta"], pct_video=100, margen_desfase=90.0)
+                ocultar_overlay(app)
+                def _upd_ui():
+                    nuevas_notas = []
+                    if d1["a_cortas"]:
+                        nuevas_notas.append(f"⚠️ Vídeo 1 tiene pistas incompletas: {', '.join(d1['a_cortas'])}.")
+                    if d2["a_cortas"]:
+                        nuevas_notas.append(f"⚠️ Vídeo 2 tiene pistas incompletas: {', '.join(d2['a_cortas'])}.")
+                    if d1["a_cortas"] and not d2["a_cortas"]:
+                        nuevas_notas.append("✅ Recomendación: Vídeo 2 tiene todas sus pistas de audio íntegras.")
+                    elif d2["a_cortas"] and not d1["a_cortas"]:
+                        nuevas_notas.append("✅ Recomendación: Vídeo 1 tiene todas sus pistas de audio íntegras.")
+                    if abs(d1["dur"] - d2["dur"]) > 5:
+                        mas_largo = "Vídeo 1" if d1["dur"] > d2["dur"] else "Vídeo 2"
+                        nuevas_notas.append(f"• Duración: {mas_largo} tiene más metraje ({fmt_hms(d1['dur'])} vs {fmt_hms(d2['dur'])}).")
+                    if nuevas_voces:
+                        for i1, l1, i2, l2, sim, est_v in nuevas_voces:
+                            ico = "✅" if sim >= 80.0 else ("🟡" if sim >= 72.0 else "🔴")
+                            nuevas_notas.append(f"🎙️ [100%] Voces V1 Audio #{i1+1} [{l1}] ↔ V2 Audio #{i2+1} [{l2}]: {sim:.1f}% -> {ico} {est_v}")
+                    lbl_resumen_txt.config(text="\n".join(nuevas_notas))
+                app.root.after(0, _upd_ui)
+            except Exception as ex:
+                ocultar_overlay(app)
+                app.root.after(0, lambda e=str(ex): messagebox.showerror("Error reanalizando voces", e))
+        threading.Thread(target=_wrk, daemon=True).start()
+
+    ttk.Button(btn_bar, text="🔄 Reanalizar voces (100% profundo)", command=_reanalizar_voces_100).pack(side=tk.LEFT, padx=(0, 6))
     ttk.Button(btn_bar, text="🧬 Trasplantar pistas / montar MKV...", command=lambda: abrir_dialogo_trasplante_completo(app, d1, d2)).pack(side=tk.LEFT, padx=(0, 6))
     ttk.Button(btn_bar, text="Cerrar", command=win.destroy).pack(side=tk.RIGHT)
