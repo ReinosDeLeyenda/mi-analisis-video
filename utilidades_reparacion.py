@@ -25,8 +25,11 @@ def _validar_y_reemplazar_con_bak(ruta_original, ruta_temp, dur_esperada=0.0):
         tiene_v = any(s.get("codec_type") == "video" for s in streams)
         if not tiene_v or dur_nueva <= 1.0:
             return False, "El archivo generado carece de pista de vídeo o duración válida."
-        if dur_esperada > 15 and (dur_nueva < (dur_esperada - 5.0) or dur_nueva > (dur_esperada + 5.0)):
-            return False, f"Duración resultante ({dur_nueva:.1f}s) menor a la esperada ({dur_esperada:.1f}s)."
+        if dur_esperada > 15:
+            if dur_nueva < (dur_esperada - 5.0):
+                return False, f"El archivo está incompleto / truncado (duración resultante {dur_nueva:.1f}s frente a {dur_esperada:.1f}s esperados)."
+            if dur_nueva > (dur_esperada + 5.0):
+                return False, f"Duración resultante ({dur_nueva:.1f}s) mayor a la esperada ({dur_esperada:.1f}s)."
     except Exception as ex:
         return False, f"Error validando integridad: {ex}"
 

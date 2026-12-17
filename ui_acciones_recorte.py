@@ -76,6 +76,7 @@ def lanzar_recorte_hilo(app, rutas):
                             f"El audio de '{nombre}' acaba en {mc}:{sc:02d} pero el vídeo dura {mv}:{sv:02d}.{msg_vis}\n\n¿Aun así quieres destruir el tramo final recortando?"
                         ):
                             continue
+                        ya_confirmado_este = True
                 elif (dur_vid - fin_audio) <= 5:
                     if (dur_vid - min_audio) > 5:
                         actualizar_overlay(app, f"Comprobando pista de vídeo y contenido en {nombre}...")
@@ -100,6 +101,7 @@ def lanzar_recorte_hilo(app, rutas):
 
                             if resp_ok:
                                 fin_audio = min_audio
+                                ya_confirmado_este = True
                             else:
                                 omitidos_motivos.append(f"{nombre}: cancelado por el usuario")
                                 continue
@@ -107,6 +109,7 @@ def lanzar_recorte_hilo(app, rutas):
                             if len(rutas) == 1:
                                 if _preguntar_corte("🛑 NO RECORTAR - IMAGEN ACTIVA", f"Una pista dura {mv}:{sv:02d} y la otra {mc}:{sc:02d}. ¿Recortar todo a {mc}:{sc:02d}?{msg_vis}"):
                                     fin_audio = min_audio
+                                    ya_confirmado_este = True
                                 else:
                                     continue
                             else:
