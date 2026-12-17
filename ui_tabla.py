@@ -1,4 +1,16 @@
-﻿import csv
+﻿import subprocess
+import sys
+
+def _abrir_ruta_sistema(ruta):
+    if not ruta or not os.path.exists(ruta):
+        return
+    if sys.platform.startswith("win"):
+        _abrir_ruta_sistema(ruta)
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", ruta])
+    else:
+        subprocess.Popen(["xdg-open", ruta])
+import csv
 import os
 import tkinter as tk
 from tkinter import filedialog, messagebox
@@ -36,17 +48,17 @@ def abrir_ubicacion(app):
 
 def abrir_video_seleccionado(app, ev):
         r = app._ruta_sel()
-        if r and os.path.exists(r): os.startfile(r)
+        if r and os.path.exists(r): _abrir_ruta_sistema(r)
 
 def iniciar_recortar_video(app, rutas):
-        if rutas: lanzar_recorte_hilo(self, rutas)
+        if rutas: lanzar_recorte_hilo(app, rutas)
 
 def iniciar_pegar_audio(app, ruta):
-        if ruta and os.path.exists(ruta): lanzar_pegar_audio_hilo(self, ruta)
+        if ruta and os.path.exists(ruta): lanzar_pegar_audio_hilo(app, ruta)
 
 def reanalizar_seleccionado(app):
         sel = app.tree.selection()
-        if sel: lanzar_reanalisis_hilo(self, [(i, app._ruta_fila(i)) for i in sel])
+        if sel: lanzar_reanalisis_hilo(app, [(i, app._ruta_fila(i)) for i in sel])
 
 def ignorar_directorio_seleccionado(app):
         sel = app.tree.selection()
@@ -70,8 +82,8 @@ def ignorar_directorio_seleccionado(app):
         app.var_auto_update.set(bool(app.config.get("auto_update", True)))
         app.var_muestras_vocales.set(int(app.config.get("muestras_vocales", 5) or 5))
         app.var_modo_oscuro.set(bool(app.config.get("modo_oscuro", False)))
-        aplicar_tema(self)
-        recargar_tabla(self)
+        aplicar_tema(app)
+        recargar_tabla(app)
         app.var_estado.set(f"Directorio(s) ignorados: {len(dirs_nuevos)}")
 
 def ignorar_seleccionado(app):
@@ -136,4 +148,4 @@ def comparar_pistas_seleccionado(app):
         if not sel: return
         ruta = app.rutas_reales_tree.get(sel[0])
         if ruta and os.path.exists(ruta):
-            lanzar_comparar_eliminar_pistas_hilo(self, ruta)
+            lanzar_comparar_eliminar_pistas_hilo(app, ruta)

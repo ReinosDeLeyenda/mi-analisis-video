@@ -207,7 +207,7 @@ def analizar_video_individual(ruta_video, tamano, paso_pct, seg_muestra, hwaccel
         pass
     tiene_audio = any(s.get("codec_type") == "audio" for s in streams)
 
-    if duracion <= 0 or not tiene_audio or not tiene_video:
+    if (duracion <= 0 or not tiene_video) and tiene_audio:
         cmd_test = ["ffmpeg", "-v", "error", "-i", ruta_video, "-t", "2", "-f", "null", "-"]
         try:
             res_test = subprocess.run(cmd_test, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, creationflags=subprocess_flags())

@@ -38,7 +38,7 @@ def abrir_ventana_ondas(app, resultados_por_video, ancho_w):
         def _reset_zoom(st=estado_vista, lbl=lbl_zoom):
             st["zoom"], st["offset_x"] = 1.0, 0.0
             lbl.config(text="Zoom: 1.0x")
-            _redibujar_todas(st)
+            st['fn_redib'](st)
 
         ttk.Button(btn_bar, text="🔍 Resetear Zoom (1x)", command=_reset_zoom).pack(side=tk.LEFT, padx=(0, 6))
         durs_validas = [p["dur_pista"] for p in pistas_render if p["dur_pista"] > 0]
@@ -52,7 +52,10 @@ def abrir_ventana_ondas(app, resultados_por_video, ancho_w):
             elif 0 < dur_p2 < (max(duracion_seg, dur_p1) - 3):
                 ttk.Button(btn_bar, text=f"🩹 Rellenar Pista 2 desde {int(dur_p2//60)}:{int(dur_p2%60):02d} con Pista 1", command=lambda v=vid: app.iniciar_pegar_audio(v)).pack(side=tk.LEFT, padx=(0, 6))
 
-        def _redibujar_todas(st):
+        def _redibujar_todas(st, duracion_seg=duracion_seg, saltos_vid=saltos_vid):
+            pass
+        estado_vista['fn_redib'] = _redibujar_todas
+        def _redibujar_todas(st, duracion_seg=duracion_seg, saltos_vid=saltos_vid):
             for item_c in st["canvases"]:
                 canvas, pil_img, p = item_c["canvas"], item_c["pil_img"], item_c["pista"]
                 alto_p = p["alto_pista"]
@@ -125,7 +128,7 @@ def abrir_ventana_ondas(app, resultados_por_video, ancho_w):
                         canvas.create_line(min(10 + w_disp, x_fin_tot), y_eje, min(10 + w_disp, x_fin_tot), y_eje + 7, fill="#b22222", width=1.5)
                         canvas.create_text(min(10 + w_disp, x_fin_tot), y_eje + 16, text=f"{min_f}:{seg_f:02d}", font=("Segoe UI", 8, "bold"), fill="#b22222", anchor="e")
 
-        def _al_rueda_raton(event, st=estado_vista, lbl=lbl_zoom):
+        def _al_rueda_raton(event, st=estado_vista, lbl=lbl_zoom, fn_redib=_redibujar_todas):
             w_disp = max(200, event.widget.winfo_width() - 20)
             mouse_x = max(0.0, min(float(w_disp), float(event.x - 10)))
             zoom_ant = st["zoom"]
@@ -134,14 +137,14 @@ def abrir_ventana_ondas(app, resultados_por_video, ancho_w):
             st["offset_x"] = ((st["offset_x"] + mouse_x) / (w_disp * zoom_ant)) * (w_disp * zoom_nuevo) - mouse_x
             st["zoom"] = zoom_nuevo
             lbl.config(text=f"Zoom: {zoom_nuevo:.1f}x")
-            _redibujar_todas(st)
+            st['fn_redib'](st)
 
         def _al_clic_arrastre(event, st=estado_vista): st["drag_x"] = event.x
-        def _al_mover_arrastre(event, st=estado_vista):
+        def _al_mover_arrastre(event, st=estado_vista, fn_redib=_redibujar_todas):
             if st["zoom"] <= 1.0: return
             st["offset_x"] -= (event.x - st["drag_x"])
             st["drag_x"] = event.x
-            _redibujar_todas(st)
+            st['fn_redib'](st)
 
         if mapa_vid:
             ttk.Label(tab, text=f"Pista Vídeo #1 [{mapa_vid['etiqueta']}] (Verde = Vídeo | Negro = Negro/Vacío):", font=("Segoe UI", 8, "bold")).pack(anchor="w", pady=(2, 0))
@@ -152,7 +155,7 @@ def abrir_ventana_ondas(app, resultados_por_video, ancho_w):
             canvas_v.bind("<ButtonPress-1>", _al_clic_arrastre)
             canvas_v.bind("<B1-Motion>", _al_mover_arrastre)
             canvas_v.bind("<Double-Button-1>", lambda e, st=estado_vista, lbl=lbl_zoom: _reset_zoom(st, lbl))
-            canvas_v.bind("<Configure>", lambda e, st=estado_vista: _redibujar_todas(st))
+            canvas_v.bind("<Configure>", lambda e, st=estado_vista: st['fn_redib'](st))
             p_vid_dummy = {"alto_pista": 24, "es_corta": False, "dur_pista": duracion_seg, "a_idx": -1, "tiempos_fallo": []}
             estado_vista["canvases"].append({"canvas": canvas_v, "pil_img": None, "pista": p_vid_dummy, "tk_ref": None, "es_video": True, "segmentos": mapa_vid["segmentos"]})
 
@@ -168,13 +171,13 @@ def abrir_ventana_ondas(app, resultados_por_video, ancho_w):
                 canvas.bind("<ButtonPress-1>", _al_clic_arrastre)
                 canvas.bind("<B1-Motion>", _al_mover_arrastre)
                 canvas.bind("<Double-Button-1>", lambda e, st=estado_vista, lbl=lbl_zoom: _reset_zoom(st, lbl))
-                canvas.bind("<Configure>", lambda e, st=estado_vista: _redibujar_todas(st))
+                canvas.bind("<Configure>", lambda e, st=estado_vista: st['fn_redib'](st))
                 estado_vista["canvases"].append({"canvas": canvas, "pil_img": pil_img, "pista": p, "tk_ref": None})
             else:
                 ttk.Label(tab, text=f"❌ Pista Audio #{a_idx + 1} [{p['idioma']}] corrupta o ilegible.", foreground="red").pack(anchor="w")
 
-        tab.bind("<Configure>", lambda e, st=estado_vista: _redibujar_todas(st))
-        win.after(80, lambda st=estado_vista: _redibujar_todas(st))
+        tab.bind("<Configure>", lambda e, st=estado_vista: st['fn_redib'](st))
+        win.after(80, lambda st=estado_vista: st['fn_redib'](st))
 
 def abrir_ventana_diagnostico(root, ruta):
     from config_db import fmt_hms
