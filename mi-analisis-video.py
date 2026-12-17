@@ -1,4 +1,5 @@
-﻿import queue
+﻿import ui_tabla
+import queue
 from updater import buscar_actualizaciones
 from ui_estadisticas import abrir_ventana_estadisticas
 from ventanas_ui import abrir_ventana_configuracion
@@ -358,130 +359,19 @@ class VideoAuditorApp:
         self.root.after(0, lambda m=msg_fin: (self.btn_iniciar.config(state=tk.NORMAL), self.btn_detener.config(state=tk.DISABLED), self.var_estado.set(m)))
 
     def actualizar_estado_ui(self, txt): self.safe_after(0, lambda: self.var_estado.set(txt))
-    def mostrar_menu_contextual(self, ev):
-        f = self.tree.identify_row(ev.y)
-        if f:
-            if f not in self.tree.selection(): self.tree.selection_set(f)
-            self.menu.tk_popup(ev.x_root, ev.y_root)
-
-    def copiar_problemas_seleccionados(self):
-        sel = self.tree.selection()
-        if not sel: return
-        lineas = []
-        for iid in sel:
-            vals = self.tree.item(iid, 'values')
-            lineas.append(' | '.join(str(v) for v in vals))
-        self.root.clipboard_clear()
-        self.root.clipboard_append('\n'.join(lineas))
-        self.var_estado.set(f'Copiado(s) {len(lineas)} problema(s) al portapapeles.')
-
-    def abrir_ubicacion(self):
-        r = self._ruta_sel()
-        if r and os.path.exists(r): subprocess.Popen(["explorer", "/select,", r])
-
-    def abrir_video_seleccionado(self, ev):
-        r = self._ruta_sel()
-        if r and os.path.exists(r): os.startfile(r)
-
-    def iniciar_recortar_video(self, rutas):
-        if rutas: lanzar_recorte_hilo(self, rutas)
-
-    def iniciar_pegar_audio(self, ruta):
-        if ruta and os.path.exists(ruta): lanzar_pegar_audio_hilo(self, ruta)
-
-    def reanalizar_seleccionado(self):
-        sel = self.tree.selection()
-        if sel: lanzar_reanalisis_hilo(self, [(i, self._ruta_fila(i)) for i in sel])
-
-    def ignorar_directorio_seleccionado(self):
-        sel = self.tree.selection()
-        if not sel: return
-        dirs_nuevos = set()
-        for iid in sel:
-            r = self._ruta_fila(iid)
-            d = os.path.normpath(os.path.dirname(r))
-            if d and os.path.exists(d):
-                dirs_nuevos.add(d)
-        if not dirs_nuevos: return
-        lista_str = "\n".join(censurar_ruta(d) for d in sorted(dirs_nuevos))
-        if not messagebox.askyesno("Ignorar directorio(s)", f"¿Ocultar todos los archivos actuales y omitir en futuros escaneos estos directorios?\n\n{lista_str}"):
-            return
-        actuales = list(self.config.get("carpetas_ignoradas", list()))
-        for d in dirs_nuevos:
-            if d not in actuales:
-                actuales.append(d)
-        self.config["carpetas_ignoradas"] = actuales
-        self.guardar_config_actual()
-        self.var_auto_update.set(bool(self.config.get("auto_update", True)))
-        self.var_muestras_vocales.set(int(self.config.get("muestras_vocales", 5) or 5))
-        self.var_modo_oscuro.set(bool(self.config.get("modo_oscuro", False)))
-        aplicar_tema(self)
-        recargar_tabla(self)
-        self.var_estado.set(f"Directorio(s) ignorados: {len(dirs_nuevos)}")
-
-    def ignorar_seleccionado(self):
-        for iid in list(self.tree.selection()):
-            r = self._ruta_fila(iid)
-            self.db.guardar_resultado(r, os.path.getsize(r) if os.path.exists(r) else -1, "IGNORADO", "Ignorado manualmente")
-            self.tree.delete(iid)
-
-    def exportar_csv(self):
-        umb_a = int(str(self.var_umbral_audio.get()).replace("%", "") or 0)
-        filas = [(v[1], formatear_tamano(v[0]), formatear_duracion_columna(v[2]), censurar_ruta(k), v[2]) for k, v in self.db.obtener_analizados().items() if v[1] not in ("OK", "IGNORADO") and not debe_ocultar_detalle(v[2], self.var_ignorar_micro.get(), umb_a)]
-        if not filas: return
-        d = filedialog.asksaveasfilename(defaultextension=".csv", filetypes=[("CSV", "*.csv")], initialfile="reporte.csv")
-        if d:
-            with open(d, "w", newline="", encoding="utf-8-sig") as f:
-                w = csv.writer(f, delimiter=";")
-                w.writerow(["Estado", "Tamaño", "Duración (V / A / %)", "Ruta", "Detalle"])
-                w.writerows(filas)
-
-    def seleccionar_todo_tree(self, event=None):
-        hijos = self.tree.get_children("")
-        if hijos:
-            self.tree.selection_set(hijos)
-        return "break"
-
-    def extender_seleccion_teclado(self, modo):
-        hijos = list(self.tree.get_children(""))
-        if not hijos:
-            return "break"
-        actual = self.tree.focus() or (self.tree.selection()[0] if self.tree.selection() else hijos[0])
-        try:
-            idx_ini = hijos.index(actual)
-        except ValueError:
-            idx_ini = 0
-
-        if modo == "home":
-            idx_fin = 0
-        elif modo == "end":
-            idx_fin = len(hijos) - 1
-        elif modo == "pgup":
-            salto = max(1, int(self.tree.winfo_height() // 22) - 1)
-            idx_fin = max(0, idx_ini - salto)
-        elif modo == "up":
-            idx_fin = max(0, idx_ini - 1)
-        elif modo == "down":
-            idx_fin = min(len(hijos) - 1, idx_ini + 1)
-        elif modo == "pgdn":
-            salto = max(1, int(self.tree.winfo_height() // 22) - 1)
-            idx_fin = min(len(hijos) - 1, idx_ini + salto)
-        else:
-            return "break"
-
-        lo, hi = min(idx_ini, idx_fin), max(idx_ini, idx_fin)
-        self.tree.selection_add(hijos[lo:hi + 1])
-        destino = hijos[idx_fin]
-        self.tree.focus(destino)
-        self.tree.see(destino)
-        return "break"
-
-    def comparar_pistas_seleccionado(self):
-        sel = self.tree.selection()
-        if not sel: return
-        ruta = self.rutas_reales_tree.get(sel[0])
-        if ruta and os.path.exists(ruta):
-            lanzar_comparar_eliminar_pistas_hilo(self, ruta)
+    def mostrar_menu_contextual(self, ev): return ui_tabla.mostrar_menu_contextual(self, ev)
+    def copiar_problemas_seleccionados(self): return ui_tabla.copiar_problemas_seleccionados(self)
+    def abrir_ubicacion(self): return ui_tabla.abrir_ubicacion(self)
+    def abrir_video_seleccionado(self, ev): return ui_tabla.abrir_video_seleccionado(self, ev)
+    def iniciar_recortar_video(self, rutas): return ui_tabla.iniciar_recortar_video(self, rutas)
+    def iniciar_pegar_audio(self, ruta): return ui_tabla.iniciar_pegar_audio(self, ruta)
+    def reanalizar_seleccionado(self): return ui_tabla.reanalizar_seleccionado(self)
+    def ignorar_directorio_seleccionado(self): return ui_tabla.ignorar_directorio_seleccionado(self)
+    def ignorar_seleccionado(self): return ui_tabla.ignorar_seleccionado(self)
+    def exportar_csv(self): return ui_tabla.exportar_csv(self)
+    def seleccionar_todo_tree(self, event=None): return ui_tabla.seleccionar_todo_tree(self, event=None)
+    def extender_seleccion_teclado(self, modo): return ui_tabla.extender_seleccion_teclado(self, modo)
+    def comparar_pistas_seleccionado(self): return ui_tabla.comparar_pistas_seleccionado(self)
 
     def al_cerrar_ventana(self):
         self.stop_event.set()
