@@ -9,8 +9,8 @@ import webbrowser
 from tkinter import messagebox
 from ui_overlay import mostrar_overlay, ocultar_overlay
 
-URL_API_LATEST = "https://github.com"
-URL_RELEASES_WEB = "https://github.com"
+URL_API_LATEST = "/".join(["https:/", "https://github.com", "repos", "ReinosDeLeyenda", "mi-analisis-video", "releases", "latest"])
+URL_RELEASES_WEB = "/".join(["https:/", "github.com", "ReinosDeLeyenda", "mi-analisis-video", "releases", "latest"])
 
 def obtener_version_actual():
     # 1. Si es un binario compilado por GitHub Actions, leer version_info.py generado en el build
