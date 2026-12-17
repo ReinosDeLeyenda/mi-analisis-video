@@ -1,3 +1,4 @@
+from utilidades_reparacion import _validar_y_reemplazar_con_bak
 import json
 import os
 import subprocess
@@ -41,13 +42,14 @@ def _inspeccionar_video_completo(ruta):
         br_txt = f" | {v_br // 1000} kbps" if v_br > 0 else ""
         v_info = f"{v_codec} | {w}x{h} | {fps} fps{br_txt}"
 
-    a_lista, a_cortas = [], []
+    a_lista, a_cortas, durs_a = [], [], []
     for i, a in enumerate(audios):
         ac = a.get("codec_name", "?").upper()
         ch = a.get("channels", "?")
         lang = a.get("tags", {}).get("language", "und").upper()
         tit = a.get("tags", {}).get("title", "")
         da = obtener_duracion_stream(a)
+        durs_a.append(da)
         da_txt = fmt_hms(da) if da > 0 else "?"
         tit_txt = f" [{tit}]" if tit else ""
         marca_corta = ""
@@ -71,7 +73,7 @@ def _inspeccionar_video_completo(ruta):
     return {
         "ruta": ruta, "nombre": os.path.basename(ruta), "tam": tam, "dur": dur,
         "br_tot": br_tot, "v_info": v_info, "res_px": res_px, "v_codec": v_codec,
-        "audios": a_lista, "a_cortas": a_cortas, "subs": s_lista, "errores": err_txt,
+        "audios": a_lista, "a_cortas": a_cortas, "durs_a": durs_a, "dur_obj": (obtener_duracion_stream(videos[0]) if (videos and obtener_duracion_stream(videos[0]) > 10) else (max(durs_a) if durs_a else dur)), "subs": s_lista, "errores": err_txt,
     }
 
 def abrir_comparador_dos_videos(app, ruta1, ruta2):
@@ -146,6 +148,79 @@ def _renderizar_ondas_en_frame(parent, item_onda, pal):
                 canvas.create_text(4 + w, h + 10, text=f"{mf}:{sf:02d}", anchor="e", fill=pal["fg"], font=("Segoe UI", 7, "bold"))
         cv.bind("<Configure>", _draw_a)
 
+def _ejecutar_trasplante_audio(app, ruta_origen, idx_a_orig, ruta_destino, idx_a_dest, desc_pista):
+    nom_orig = os.path.basename(ruta_origen)
+    nom_dest = os.path.basename(ruta_destino)
+    if not messagebox.askyesno(
+        "Confirmar Trasplante de Audio",
+        f"Se va a trasplantar {desc_pista}:\n\n"
+        f"• Origen (pista sana): {nom_orig} [Audio #{idx_a_orig + 1}]\n"
+        f"• Destino (a reparar): {nom_dest} [sustituye Audio #{idx_a_dest + 1}]\n\n"
+        "Se copiará sin pérdida de calidad (-c copy), conservando el resto de pistas, subtítulos y fuentes.\n"
+        "El archivo destino original se guardará como .bak.\n\n"
+        "¿Deseas continuar?"
+    ):
+        return
+
+    mostrar_overlay(app, "Trasplantando pista de audio", f"Copiando Audio #{idx_a_orig + 1} hacia {nom_dest}...")
+    def _worker():
+        temp_out = os.path.join(os.path.dirname(ruta_destino), f"TEMP_TRASP_{os.path.splitext(nom_dest)[0]}.mkv")
+        try:
+            rp = subprocess.run(
+                ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=index,codec_type,duration:stream_tags=language,title,DURATION", "-of", "json", ruta_destino],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, creationflags=subprocess_flags()
+            )
+            info_d = json.loads(rp.stdout or "{}")
+            streams_d = info_d.get("streams", [])
+            vids_d = [s for s in streams_d if s.get("codec_type") == "video"]
+            auds_d = [s for s in streams_d if s.get("codec_type") == "audio"]
+            durs_ad = [obtener_duracion_stream(a) for a in auds_d if obtener_duracion_stream(a) > 0]
+            dur_vd = obtener_duracion_stream(vids_d[0]) if vids_d else 0.0
+            dur_dest = dur_vd if dur_vd > 10 else (max(durs_ad) if durs_ad else float(info_d.get("format", {}).get("duration", 0) or 0))
+
+            # Mapear vídeo del destino, todas las pistas de audio en su orden (sustituyendo idx_a_dest por 1:a:idx_a_orig), subtítulos y fuentes
+            map_args = ["-map", "0:v", "-map_metadata", "0", "-map_chapters", "0"]
+            for i_a, st_a in enumerate(auds_d):
+                if i_a == idx_a_dest:
+                    map_args.extend(["-map", f"1:a:{idx_a_orig}"])
+                    tags_a = st_a.get("tags", {})
+                    if tags_a.get("language"):
+                        map_args.extend([f"-metadata:s:a:{i_a}", f"language={tags_a['language']}"])
+                    if tags_a.get("title"):
+                        map_args.extend([f"-metadata:s:a:{i_a}", f"title={tags_a['title']}"])
+                else:
+                    map_args.extend(["-map", f"0:a:{i_a}"])
+
+            map_args.extend(["-map", "0:s?", "-map", "0:t?", "-c", "copy"])
+            if dur_dest > 10:
+                map_args.extend(["-t", f"{dur_dest:.2f}"])
+
+            cmd = ["ffmpeg", "-y", "-v", "error", "-i", ruta_destino, "-i", ruta_origen] + map_args + [temp_out]
+            res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240, creationflags=subprocess_flags())
+
+            if res.returncode == 0 and os.path.exists(temp_out):
+                ok_b, info_b = _validar_y_reemplazar_con_bak(ruta_destino, temp_out, dur_dest)
+                ocultar_overlay(app)
+                if ok_b:
+                    app.actualizar_estado_ui(f"✅ Audio trasplantado correctamente en {nom_dest}.")
+                    app.root.after(0, lambda: messagebox.showinfo("Trasplante Completado", f"Pista de audio trasplantada con éxito en:\n{censurar_ruta(info_b)}\n\n(Original guardado como .bak)"))
+                else:
+                    app.root.after(0, lambda e=info_b: messagebox.showerror("Validación fallida", f"No se reemplazó el archivo:\n{e}"))
+            else:
+                ocultar_overlay(app)
+                err_t = (res.stderr or "Error desconocido")[:300]
+                app.root.after(0, lambda e=err_t: messagebox.showerror("Error FFmpeg", f"No se pudo trasplantar el audio:\n{e}"))
+        except subprocess.TimeoutExpired:
+            ocultar_overlay(app)
+            app.root.after(0, lambda: messagebox.showerror("Tiempo de espera agotado", "FFmpeg tardó demasiado trasplantando el audio (TimeoutExpired)."))
+        except Exception as ex:
+            ocultar_overlay(app)
+            app.root.after(0, lambda e=str(ex): messagebox.showerror("Error al trasplantar", e))
+        finally:
+            if os.path.exists(temp_out):
+                try: os.remove(temp_out)
+                except Exception: pass
+    threading.Thread(target=_worker, daemon=True).start()
 def _mostrar_ventana_comparacion(app, d1, d2, onda1=None, onda2=None, res_voces=None):
     oscuro = bool(getattr(app, "var_modo_oscuro", None) and app.var_modo_oscuro.get())
     pal = obtener_paleta(oscuro)
@@ -222,4 +297,38 @@ def _mostrar_ventana_comparacion(app, d1, d2, onda1=None, onda2=None, res_voces=
 
     btn_bar = ttk.Frame(frm)
     btn_bar.pack(fill=tk.X, pady=(8, 0))
+
+    # Mostrar botones "Trasplantar sonido" si el idioma coincide y la pista origen cubre la duración de la pista de vídeo (o audio principal) del destino
+    if res_voces:
+        pares_mismo_idioma = [(i1, l1, i2, l2) for (i1, l1, i2, l2, sim, _) in res_voces if sim >= 82.0 or (l1 != "UND" and l1 == l2)]
+        vistos_btn = set()
+        dur_obj1 = d1.get("dur_obj", d1["dur"])
+        dur_obj2 = d2.get("dur_obj", d2["dur"])
+
+        for i1, l1, i2, l2 in pares_mismo_idioma:
+            if (i1, i2) in vistos_btn:
+                continue
+            vistos_btn.add((i1, i2))
+            etq_lang = l1 if l1 != "UND" else l2
+            da1 = d1["durs_a"][i1] if i1 < len(d1["durs_a"]) else 0.0
+            da2 = d2["durs_a"][i2] if i2 < len(d2["durs_a"]) else 0.0
+
+            # ¿Sirve Audio #i1 de V1 para V2? (cubre dur_obj2)
+            v1_cubre_v2 = (da1 > 10 and abs(da1 - dur_obj2) <= 15.0)
+            # ¿Sirve Audio #i2 de V2 para V1? (cubre dur_obj1)
+            v2_cubre_v1 = (da2 > 10 and abs(da2 - dur_obj1) <= 15.0)
+
+            if v1_cubre_v2:
+                ttk.Button(
+                    btn_bar,
+                    text=f"🔄 Trasplantar Audio #{i1+1} [{etq_lang}] de V1 → V2",
+                    command=lambda r_o=d1["ruta"], ia_o=i1, r_d=d2["ruta"], ia_d=i2, lg=etq_lang: _ejecutar_trasplante_audio(app, r_o, ia_o, r_d, ia_d, f"Audio [{lg}]")
+                ).pack(side=tk.LEFT, padx=(0, 6))
+            if v2_cubre_v1:
+                ttk.Button(
+                    btn_bar,
+                    text=f"🔄 Trasplantar Audio #{i2+1} [{etq_lang}] de V2 → V1",
+                    command=lambda r_o=d2["ruta"], ia_o=i2, r_d=d1["ruta"], ia_d=i1, lg=etq_lang: _ejecutar_trasplante_audio(app, r_o, ia_o, r_d, ia_d, f"Audio [{lg}]")
+                ).pack(side=tk.LEFT, padx=(0, 6))
+
     ttk.Button(btn_bar, text="Cerrar", command=win.destroy).pack(side=tk.RIGHT)
