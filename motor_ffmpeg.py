@@ -309,6 +309,8 @@ def analizar_video_individual(ruta_video, tamano, paso_pct, seg_muestra, hwaccel
                     res_ff = subprocess.run(cmd_cpu, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180 if (not es_turbo and paso_pct >= 100) else 45, creationflags=subprocess_flags())
 
                 lineas_reales = [l for l in (res_ff.stderr or "").splitlines() if l.strip() and not any(fp in l for fp in ignorados)]
+                if not lineas_reales and res_ff.returncode != 0:
+                    lineas_reales = [f"Error de decodificación FFmpeg (código {res_ff.returncode})"]
                 if lineas_reales and inicio_seg > 10 and any(k in lineas_reales[0].lower() for k in ("top block unavailable", "gray chroma", "concealing", "error while decoding mb", "cabac")):
                     cmd_recheck = ["ffmpeg", "-v", "fatal", "-ss", f"{max(0, inicio_seg - 25):.2f}", "-i", ruta_video, "-t", str(seg_muestra + 25), "-map", "0:v:0", "-f", "null", "-"]
                     res_rc = subprocess.run(cmd_recheck, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, creationflags=subprocess_flags())

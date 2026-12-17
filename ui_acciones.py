@@ -25,7 +25,7 @@ def lanzar_reanalisis_hilo(app, items):
         seg = int(app.var_segundos.get())
         hw = None if app.var_hwaccel.get() == "none" else app.var_hwaccel.get()
         ign = bool(app.var_ignorar_micro.get())
-        rep = 0
+        rep = 0; no_disp = 0
         for iid, ruta in items:
             actualizar_overlay(app, f"Analizando {os.path.basename(ruta)}...")
             if not os.path.exists(ruta):

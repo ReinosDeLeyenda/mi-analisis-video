@@ -462,6 +462,21 @@ class VideoAuditorApp:
         if ruta and os.path.exists(ruta):
             lanzar_comparar_eliminar_pistas_hilo(self, ruta)
 
+    def al_cerrar_ventana(self):
+        self.stop_event.set()
+        try:
+            if hasattr(self, "tray") and self.tray:
+                self.tray.detener()
+        except Exception:
+            pass
+        try:
+            self.db.cerrar()
+        except Exception:
+            pass
+        try:
+            self.root.destroy()
+        except Exception:
+            os._exit(0)
 if __name__ == "__main__":
     root = TkinterDnD.Tk() if HAS_DND else tk.Tk()
     app = VideoAuditorApp(root)

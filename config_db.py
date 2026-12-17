@@ -1,11 +1,20 @@
-﻿import json
+﻿import sys
+import json
 import os
 import re
 import sqlite3
 import threading
 
-CONFIG_FILE = "config_auditor.json"
-DB_FILE = "progreso_auditor.db"
+def _obtener_dir_datos():
+    base_app = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
+    if os.access(base_app, os.W_OK): return base_app
+    dir_datos = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "AuditorVideos")
+    os.makedirs(dir_datos, exist_ok=True)
+    return dir_datos
+
+DIR_DATOS_APP = _obtener_dir_datos()
+CONFIG_FILE = os.path.join(DIR_DATOS_APP, "config_auditor.json")
+DB_FILE = os.path.join(DIR_DATOS_APP, "progreso_auditor.db")
 
 EXTENSIONES = {
     ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm",
@@ -49,7 +58,7 @@ FALSOS_POSITIVOS = (
     "deprecated pixel format used",
     "ac-tex damaged",
     "Error submitting packet to decoder",
-    "Invalid data found when processing input",
+    
     "skipping samples due to side data",
     "Could not find ref with POC",
     "mmco: unref short failure",
