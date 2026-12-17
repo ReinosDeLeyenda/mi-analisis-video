@@ -153,15 +153,16 @@ def abrir_ventana_configuracion(app):
     ttk.Label(frm, text="Ignorar audio corto (<):").grid(row=2, column=0, columnspan=2, padx=4, pady=6, sticky="w")
     cb_aud = ttk.Combobox(frm, textvariable=app.var_umbral_audio, width=8, state="readonly", values=("0%", "5%", "10%", "15%", "20%"))
     cb_aud.grid(row=2, column=2, padx=4, pady=6, sticky="w")
-    ttk.Label(frm, text="Muestras vocales:").grid(row=2, column=3, padx=4, pady=6, sticky="e")
-    ttk.Spinbox(frm, from_=2, to=15, textvariable=app.var_muestras_vocales, width=5).grid(row=2, column=4, padx=4, pady=6, sticky="w")
+    ttk.Label(frm, text="Comparación vocal (%):").grid(row=3, column=0, columnspan=2, padx=4, pady=6, sticky="w")
+    cb_voc = ttk.Combobox(frm, textvariable=app.var_pct_vocal, width=8, state="readonly", values=("10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%"))
+    cb_voc.grid(row=3, column=2, padx=4, pady=6, sticky="w")
 
-    ttk.Checkbutton(frm, text="Ignorar micro-errores imperceptibles (1 paquete/frame)", variable=app.var_ignorar_micro).grid(row=3, column=0, columnspan=4, padx=4, pady=6, sticky="w")
-    ttk.Checkbutton(frm, text="Buscar actualizaciones automáticamente al iniciar", variable=app.var_auto_update).grid(row=4, column=0, columnspan=4, padx=4, pady=6, sticky="w")
+    ttk.Checkbutton(frm, text="Ignorar micro-errores imperceptibles (1 paquete/frame)", variable=app.var_ignorar_micro).grid(row=4, column=0, columnspan=5, padx=4, pady=6, sticky="w")
+    ttk.Checkbutton(frm, text="Buscar actualizaciones automáticamente al iniciar", variable=app.var_auto_update).grid(row=5, column=0, columnspan=5, padx=4, pady=6, sticky="w")
 
-    ttk.Label(frm, text="Directorios ignorados:").grid(row=5, column=0, columnspan=4, padx=4, pady=(8, 2), sticky="w")
+    ttk.Label(frm, text="Directorios ignorados:").grid(row=6, column=0, columnspan=5, padx=4, pady=(8, 2), sticky="w")
     lb_ign = tk.Listbox(frm, height=5, bg=pal["panel"], fg=pal["fg"], selectbackground=pal["sel"], selectforeground="#ffffff", highlightbackground=pal["border"])
-    lb_ign.grid(row=6, column=0, columnspan=4, padx=4, pady=2, sticky="ew")
+    lb_ign.grid(row=7, column=0, columnspan=5, padx=4, pady=2, sticky="ew")
     for d in app.config.get("carpetas_ignoradas", list()):
         lb_ign.insert(tk.END, d)
 
@@ -179,6 +180,6 @@ def abrir_ventana_configuracion(app):
         win.destroy()
 
     btn_row = ttk.Frame(frm)
-    btn_row.grid(row=7, column=0, columnspan=4, pady=(10, 0), sticky="ew")
+    btn_row.grid(row=8, column=0, columnspan=4, pady=(10, 0), sticky="ew")
     ttk.Button(btn_row, text="Quitar directorio seleccionado", command=_quitar_dir_ign).pack(side=tk.LEFT)
     ttk.Button(btn_row, text="✅ Guardar y Cerrar", command=_guardar_y_cerrar).pack(side=tk.RIGHT)

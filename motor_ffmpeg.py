@@ -198,6 +198,6 @@ def analizar_video_individual(ruta_video, tamano, paso_pct, seg_muestra, hwaccel
     return ruta_video, tamano, "OK", "Verificado correctamente"
 
 
-from motor_audio import analizar_mejor_pista_donante, analizar_pistas_duplicadas_vocal
+from motor_audio import analizar_mejor_pista_donante, analizar_pistas_duplicadas_vocal, comparar_voces_dos_videos
 from motor_streams import detectar_saltos_audio, detectar_saltos_tiempo
 from motor_ondas import generar_mapa_video, preparar_datos_ondas

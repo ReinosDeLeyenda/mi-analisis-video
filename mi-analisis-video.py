@@ -95,13 +95,13 @@ class VideoAuditorApp:
         self.var_ignorar_micro.set(bool(self.config.get("ignorar_microerrores", True)))
         self.var_umbral_audio.set(f"{int(self.config.get('umbral_audio_pct', 0))}%")
         self.var_auto_update.set(bool(self.config.get("auto_update", True)))
-        self.var_muestras_vocales.set(int(self.config.get("muestras_vocales", 5) or 5))
+        self.var_pct_vocal.set(f"{int(self.config.get('pct_vocal', 20))}%")
         self.var_modo_oscuro.set(bool(self.config.get("modo_oscuro", False)))
         aplicar_tema(self)
         recargar_tabla(self)
 
     def guardar_config_actual(self):
-        self.config.update({"rutas": self.rutas, "porcentaje": self.var_porcentaje.get(), "segundos": int(self.var_segundos.get()), "hwaccel": self.var_hwaccel.get(), "hilos": int(self.var_hilos.get()), "ignorar_microerrores": bool(self.var_ignorar_micro.get()), "umbral_audio_pct": int(str(self.var_umbral_audio.get()).replace("%", "") or 0), "auto_update": bool(self.var_auto_update.get()), "muestras_vocales": int(self.var_muestras_vocales.get() or 5), "modo_oscuro": bool(self.var_modo_oscuro.get())})
+        self.config.update({"rutas": self.rutas, "porcentaje": self.var_porcentaje.get(), "segundos": int(self.var_segundos.get()), "hwaccel": self.var_hwaccel.get(), "hilos": int(self.var_hilos.get()), "ignorar_microerrores": bool(self.var_ignorar_micro.get()), "umbral_audio_pct": int(str(self.var_umbral_audio.get()).replace("%", "") or 0), "auto_update": bool(self.var_auto_update.get()), "pct_vocal": int(str(self.var_pct_vocal.get()).replace("%", "") or 20), "modo_oscuro": bool(self.var_modo_oscuro.get())})
         self.db.guardar_config(self.config)
 
     def agregar_ruta(self):
@@ -149,7 +149,7 @@ class VideoAuditorApp:
         if messagebox.askyesno("Confirmar", "Borrar historial?"):
             self.db.borrar_todo()
             self.var_auto_update.set(bool(self.config.get("auto_update", True)))
-        self.var_muestras_vocales.set(int(self.config.get("muestras_vocales", 5) or 5))
+        self.var_pct_vocal.set(f"{int(self.config.get('pct_vocal', 20))}%")
         self.var_modo_oscuro.set(bool(self.config.get("modo_oscuro", False)))
         aplicar_tema(self)
         recargar_tabla(self)
@@ -244,6 +244,8 @@ class VideoAuditorApp:
     def extender_seleccion_teclado(self, modo): return ui_tabla.extender_seleccion_teclado(self, modo)
     def comparar_pistas_seleccionado(self): return ui_tabla.comparar_pistas_seleccionado(self)
 
+    def al_soltar_comparar(self, event): return ui_tabla.al_soltar_comparar(self, event)
+    def seleccionar_dos_para_comparar(self): return ui_tabla.seleccionar_dos_para_comparar(self)
     def al_cerrar_ventana(self):
         self.stop_event.set()
         try:

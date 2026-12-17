@@ -151,3 +151,39 @@ def comparar_pistas_seleccionado(app):
         ruta = app.rutas_reales_tree.get(sel[0])
         if ruta and os.path.exists(ruta):
             lanzar_comparar_eliminar_pistas_hilo(app, ruta)
+
+def al_soltar_comparar(app, event):
+    from config_db import EXTENSIONES
+    from pathlib import Path
+    from ventana_comparador import abrir_comparador_dos_videos
+    raw = event.data or ""
+    rutas = [r.strip("{}") for r in app.root.tk.splitlist(raw)]
+    vids = [os.path.normpath(r) for r in rutas if os.path.isfile(r) and Path(r).suffix.lower() in EXTENSIONES]
+    if not vids:
+        messagebox.showwarning("Archivo no válido", "Arrastra archivos de vídeo compatibles para comparar.")
+        return
+    for v in vids:
+        if v not in app.lista_comparar:
+            app.lista_comparar.append(v)
+    if len(app.lista_comparar) > 2:
+        app.lista_comparar = app.lista_comparar[-2:]
+    if len(app.lista_comparar) == 1:
+        app.var_estado.set(f"Comparador [1/2]: {os.path.basename(app.lista_comparar[0])} — arrastra 1 vídeo más a la derecha.")
+    elif len(app.lista_comparar) == 2:
+        v1, v2 = app.lista_comparar[0], app.lista_comparar[1]
+        app.lista_comparar.clear()
+        app.var_estado.set("Comparando 2 vídeos...")
+        abrir_comparador_dos_videos(app, v1, v2)
+
+def seleccionar_dos_para_comparar(app):
+    from ventana_comparador import abrir_comparador_dos_videos
+    archivos = filedialog.askopenfilenames(
+        title="Selecciona exactamente 2 vídeos para comparar",
+        filetypes=[("Vídeos", "*.mkv *.mp4 *.avi *.mov *.wmv *.flv *.webm *.m4v *.ts"), ("Todos", "*.*")]
+    )
+    if not archivos:
+        return
+    if len(archivos) != 2:
+        messagebox.showinfo("Selecciona 2 archivos", "Por favor, selecciona exactamente 2 vídeos (manteniendo Ctrl o Shift).")
+        return
+    abrir_comparador_dos_videos(app, archivos[0], archivos[1])

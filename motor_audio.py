@@ -205,3 +205,119 @@ def analizar_mejor_pista_donante(ruta_video, idx_corta, indices_candidatas, t_co
 
     motivo_ganador = next((d["motivo"] for d in detalles if d["idx"] == mejor_idx), "")
     return mejor_idx, detalles, motivo_ganador
+
+def comparar_voces_dos_videos(ruta1, ruta2, pct_video=20):
+    import concurrent.futures
+    pct = max(10, min(100, int(pct_video or 20)))
+
+    def _info_pistas(r):
+        rp = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=index,codec_type,codec_name,channels:stream_tags=language,title,DURATION", "-of", "json", r],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, creationflags=subprocess_flags()
+        )
+        d = json.loads(rp.stdout or "{}")
+        dur_f = float(d.get("format", {}).get("duration", 0) or 0)
+        auds = [s for s in d.get("streams", []) if s.get("codec_type") == "audio"]
+        return dur_f, auds
+
+    dur1, auds1 = _info_pistas(ruta1)
+    dur2, auds2 = _info_pistas(ruta2)
+    if not auds1 or not auds2:
+        return []
+
+    dur_comun = min(dur1, dur2)
+    margen_desfase = 15.0
+    seg_muestra = 25.0
+    if dur_comun <= 35.0:
+        seg_muestra = max(5.0, dur_comun * 0.8)
+        puntos = [0.0]
+    elif pct >= 100:
+        n_muestras = max(1, int(dur_comun // seg_muestra))
+        puntos = [k * seg_muestra for k in range(n_muestras)]
+    else:
+        tiempo_obj = dur_comun * (pct / 100.0)
+        n_muestras = max(2, int(round(tiempo_obj / seg_muestra)))
+        paso = (dur_comun - seg_muestra) / float(n_muestras + 1)
+        puntos = [paso * (k + 1) for k in range(n_muestras)]
+
+    def _extraer_env(ruta, idx_a, t_ini, dur_ext):
+        cmd = [
+            "ffmpeg", "-v", "error", "-ss", f"{max(0.0, t_ini):.2f}", "-t", f"{dur_ext:.2f}",
+            "-i", ruta, "-map", f"0:a:{idx_a}",
+            "-af", "highpass=f=300,lowpass=f=3400",
+            "-ac", "1", "-ar", "8000", "-f", "s16le", "-"
+        ]
+        try:
+            rf = subprocess.run(cmd, capture_output=True, timeout=25, creationflags=subprocess_flags())
+            if rf.returncode == 0 and len(rf.stdout) >= 1600:
+                n = len(rf.stdout) // 2
+                m = struct.unpack(f"<{n}h", rf.stdout[:n * 2])
+                # Bloques de 100 ms (800 muestras a 8000 Hz)
+                return [math.sqrt(sum(x * x for x in m[i:i + 800]) / 800.0) for i in range(0, n - 800, 800)]
+        except Exception:
+            pass
+        return []
+
+    def _mejor_corr_deslizada(a, b):
+        na, nb = len(a), len(b)
+        if na < 25 or nb < na:
+            return None
+        ma = sum(a) / na
+        da = [x - ma for x in a]
+        den_a = math.sqrt(sum(x * x for x in da))
+        # Si el fragmento es silencio plano, descartarlo
+        if den_a < 50.0:
+            return None
+
+        mejor = -1.0
+        max_shift = nb - na
+        for shift in range(0, max_shift + 1):
+            sub_b = b[shift:shift + na]
+            mb = sum(sub_b) / na
+            num = 0.0
+            sum_sq_b = 0.0
+            for xa, xb in zip(da, sub_b):
+                db_val = xb - mb
+                num += xa * db_val
+                sum_sq_b += db_val * db_val
+            den_b = math.sqrt(sum_sq_b)
+            if den_b > 0:
+                r = num / (den_a * den_b)
+                if r > mejor:
+                    mejor = r
+        return max(0.0, min(100.0, mejor * 100.0)) if mejor >= 0 else None
+
+    # Extraer todas las muestras en paralelo (V1 exacto, V2 con margen +-15s para absorber desfases/intros)
+    tareas = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+        for i in range(len(auds1)):
+            for k, t0 in enumerate(puntos):
+                tareas[("v1", i, k)] = ex.submit(_extraer_env, ruta1, i, t0, seg_muestra)
+        for j in range(len(auds2)):
+            for k, t0 in enumerate(puntos):
+                t_ini_2 = max(0.0, t0 - margen_desfase)
+                dur_ext_2 = seg_muestra + (t0 - t_ini_2) + margen_desfase
+                tareas[("v2", j, k)] = ex.submit(_extraer_env, ruta2, j, t_ini_2, dur_ext_2)
+
+    datos_env = {clave: fut.result() for clave, fut in tareas.items()}
+
+    resultados = []
+    for i, a1 in enumerate(auds1):
+        l1 = a1.get("tags", {}).get("language", "und").upper()
+        for j, a2 in enumerate(auds2):
+            l2 = a2.get("tags", {}).get("language", "und").upper()
+            sims = []
+            for k in range(len(puntos)):
+                s_val = _mejor_corr_deslizada(datos_env[("v1", i, k)], datos_env[("v2", j, k)])
+                if s_val is not None:
+                    sims.append(s_val)
+            if sims:
+                # Promediar el 75% superior de muestras válidas para ignorar cortes puntuales de escenas
+                sims.sort(reverse=True)
+                top_n = max(1, int(len(sims) * 0.75))
+                sim = sum(sims[:top_n]) / top_n
+            else:
+                sim = 0.0
+            estado = "Mismo idioma" if sim >= 82.0 else ("Posible mismo idioma (distinto montaje)" if sim >= 74.0 else "Idioma distinto")
+            resultados.append((i, l1, j, l2, sim, estado))
+    return resultados

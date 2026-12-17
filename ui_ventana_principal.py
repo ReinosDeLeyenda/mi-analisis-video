@@ -1,3 +1,4 @@
+from ventana_comparador import abrir_comparador_dos_videos
 import os
 import tkinter as tk
 from tkinter import ttk
@@ -24,20 +25,67 @@ def construir_ventana_principal(app):
         top = ttk.Frame(main)
         top.pack(fill=tk.X, pady=(0, 8))
 
-        f_rutas = ttk.LabelFrame(top, text="1. Discos o carpetas (Arrastra videos aqui)", padding="8")
+        f_rutas = ttk.LabelFrame(top, text="1. Arrastra vídeos para analizar aquí (izq.) o para comparar 2 vídeos (der.)", padding="8")
         f_rutas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 8))
+
+        app.lista_comparar = []
         app.listbox_rutas = tk.Listbox(f_rutas, height=4, width=32, selectmode=tk.EXTENDED)
         app.listbox_rutas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 6))
+
+        ov_analiza = tk.Label(
+            app.listbox_rutas,
+            text="📄\nanaliza",
+            font=("Segoe UI", 16, "bold"),
+            bg="#1f6feb",
+            fg="#ffffff",
+            justify=tk.CENTER
+        )
+        ov_compara = tk.Label(
+            app.listbox_rutas,
+            text="📄\ncompara",
+            font=("Segoe UI", 16, "bold"),
+            bg="#d97706",
+            fg="#ffffff",
+            justify=tk.CENTER
+        )
+
+        def _actualizar_overlay_dnd(event):
+            w_tot = max(1, app.listbox_rutas.winfo_width())
+            x_rel = event.x_root - app.listbox_rutas.winfo_rootx()
+            if x_rel < (w_tot / 2.0):
+                ov_compara.place_forget()
+                ov_analiza.place(relx=0.0, rely=0.0, relwidth=0.5, relheight=1.0)
+            else:
+                ov_analiza.place_forget()
+                ov_compara.place(relx=0.5, rely=0.0, relwidth=0.5, relheight=1.0)
+
+        def _ocultar_overlays_dnd(event=None):
+            ov_analiza.place_forget()
+            ov_compara.place_forget()
+
+        def _al_soltar_en_caja(event):
+            w_tot = max(1, app.listbox_rutas.winfo_width())
+            x_rel = event.x_root - app.listbox_rutas.winfo_rootx()
+            _ocultar_overlays_dnd()
+            if x_rel < (w_tot / 2.0):
+                app.al_soltar_archivos(event)
+            else:
+                app.al_soltar_comparar(event)
+
         if HAS_DND:
-            for w in (f_rutas, app.listbox_rutas):
-                w.drop_target_register(DND_FILES)
-                w.dnd_bind("<<Drop>>", app.al_soltar_archivos)
+            for w_dnd in (app.listbox_rutas, ov_analiza, ov_compara):
+                w_dnd.drop_target_register(DND_FILES)
+                w_dnd.dnd_bind("<<DropEnter>>", _actualizar_overlay_dnd)
+                w_dnd.dnd_bind("<<DropPosition>>", _actualizar_overlay_dnd)
+                w_dnd.dnd_bind("<<DropLeave>>", _ocultar_overlays_dnd)
+                w_dnd.dnd_bind("<<Drop>>", _al_soltar_en_caja)
 
         b_rutas = ttk.Frame(f_rutas)
         b_rutas.pack(side=tk.RIGHT, fill=tk.Y)
-        ttk.Button(b_rutas, text="+ Carpeta/Disco", command=app.agregar_ruta).pack(fill=tk.X, pady=2)
-        ttk.Button(b_rutas, text="+ Todos los Discos", command=app.agregar_todos_los_discos).pack(fill=tk.X, pady=2)
-        ttk.Button(b_rutas, text="- Quitar", command=app.quitar_ruta).pack(fill=tk.X, pady=2)
+        ttk.Button(b_rutas, text="+ Carpeta/Disco", command=app.agregar_ruta).pack(fill=tk.X, pady=1)
+        ttk.Button(b_rutas, text="+ Todos los Discos", command=app.agregar_todos_los_discos).pack(fill=tk.X, pady=1)
+        ttk.Button(b_rutas, text="- Quitar", command=app.quitar_ruta).pack(fill=tk.X, pady=1)
+        ttk.Button(b_rutas, text="⚖️ Comparar 2...", command=app.seleccionar_dos_para_comparar).pack(fill=tk.X, pady=1)
 
         app.var_porcentaje = tk.StringVar(value="Fast")
         app.var_segundos = tk.StringVar(value="2")
@@ -46,7 +94,7 @@ def construir_ventana_principal(app):
         app.var_ignorar_micro = tk.BooleanVar(value=True)
         app.var_umbral_audio = tk.StringVar(value="0%")
         app.var_auto_update = tk.BooleanVar(value=True)
-        app.var_muestras_vocales = tk.IntVar(value=5)
+        app.var_pct_vocal = tk.StringVar(value="20%")
         app.var_modo_oscuro = tk.BooleanVar(value=False)
 
         f_ctrl = ttk.LabelFrame(top, text="2. Acciones", padding="8")
