@@ -32,6 +32,9 @@ from ventanas_ui import abrir_ventana_ondas
 
 
 def lanzar_pegar_audio_hilo(app, ruta_video):
+    if not ruta_video or not os.path.exists(ruta_video):
+        messagebox.showwarning("Archivo no disponible", "El archivo seleccionado ya no existe o la unidad está desconectada.")
+        return
     nombre = os.path.basename(ruta_video)
     mostrar_overlay(app, "Pegando pista de audio", f"Analizando pistas en {nombre}...")
     def _run():
@@ -158,6 +161,9 @@ def lanzar_pegar_audio_hilo(app, ruta_video):
 
 
 def lanzar_comparar_eliminar_pistas_hilo(app, ruta_video):
+    if not ruta_video or not os.path.exists(ruta_video):
+        messagebox.showwarning("Archivo no disponible", "El archivo seleccionado ya no existe o la unidad está desconectada.")
+        return
     from config_db import fmt_hms
     from motor_ffmpeg import analizar_pistas_duplicadas_vocal
     nombre = os.path.basename(ruta_video)

@@ -40,6 +40,10 @@ def _buscar_mkvmerge():
     return None
 
 def lanzar_reparacion_profunda_hilo(app, rutas):
+    rutas = [r for r in (rutas or []) if r and os.path.exists(r)]
+    if not rutas:
+        messagebox.showwarning("Archivo no disponible", "Ninguno de los archivos seleccionados existe actualmente en el disco.")
+        return
     if not rutas:
         return
     ruta_mkvmerge = _buscar_mkvmerge()

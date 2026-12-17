@@ -30,6 +30,10 @@ from ventanas_ui import abrir_ventana_ondas
 
 
 def lanzar_ondas_hilo(app, videos):
+    videos = [v for v in (videos or []) if v and os.path.exists(v)]
+    if not videos:
+        messagebox.showwarning("Archivo no disponible", "El archivo de vídeo seleccionado ya no existe o la unidad está desconectada.\n\nPulsa 'Reanalizar Selec.' para actualizar la lista.")
+        return
     mostrar_overlay(app, "Generando grafica de ondas", f"Analizando {len(videos)} archivo(s)...")
     def _run():
         try:
@@ -54,7 +58,7 @@ def lanzar_reanalisis_hilo(app, items):
         seg = int(app.var_segundos.get())
         hw = None if app.var_hwaccel.get() == "none" else app.var_hwaccel.get()
         ign = bool(app.var_ignorar_micro.get())
-        rep = 0; no_disp = 0
+        rep = 0; no_disp = 0; lista_no_disp = []
         for iid, ruta in items:
             actualizar_overlay(app, f"Analizando {os.path.basename(ruta)}...")
             if not os.path.exists(ruta):
@@ -74,5 +78,11 @@ def lanzar_reanalisis_hilo(app, items):
         ocultar_overlay(app)
         extra_nd = f" | {no_disp} no disponible(s) (unidad desconectada, conservados)" if no_disp > 0 else ""
         app.actualizar_estado_ui(f"Reanalisis completado: {rep}/{len(items)} reparados{extra_nd}.")
+        if no_disp > 0:
+            ejemplos = "\n".join(f"  • {x}" for x in lista_no_disp[:8])
+            app.root.after(0, lambda n=no_disp, ej=ejemplos: messagebox.showwarning(
+                "Archivo(s) no disponible(s)",
+                f"No se pudieron reanalizar {n} archivo(s) porque ya no existen o la unidad está desconectada:\n\n{ej}\n\n(Se ha conservado su registro en la lista)." 
+            ))
     threading.Thread(target=_run, daemon=True).start()
 # === FIN ACCIÓN ===

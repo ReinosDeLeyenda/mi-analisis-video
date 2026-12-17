@@ -26,6 +26,10 @@ from ui_overlay import actualizar_overlay, mostrar_overlay, ocultar_overlay
 
 
 def lanzar_recorte_hilo(app, rutas):
+    rutas = [r for r in (rutas or []) if r and os.path.exists(r)]
+    if not rutas:
+        messagebox.showwarning("Archivo no disponible", "Ninguno de los archivos seleccionados existe actualmente en el disco.")
+        return
     mostrar_overlay(app, "Recortando video sobrante", f"Analizando {len(rutas)} archivo(s)...")
     def _run():
         rec = 0

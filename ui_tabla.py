@@ -1,22 +1,3 @@
-from config_db import debe_ocultar_detalle, formatear_duracion_columna, formatear_tamano
-from ui_tema import aplicar_tema
-import subprocess
-import sys
-
-def _abrir_ruta_sistema(ruta):
-    if not ruta or not os.path.exists(ruta):
-        return
-    if sys.platform.startswith("win"):
-        os.startfile(ruta)
-    elif sys.platform == "darwin":
-        subprocess.Popen(["open", ruta])
-    else:
-        subprocess.Popen(["xdg-open", ruta])
-import csv
-import os
-import tkinter as tk
-from tkinter import filedialog, messagebox
-from config_db import censurar_ruta
 from ui_acciones import (
     lanzar_comparar_eliminar_pistas_hilo,
     lanzar_ondas_hilo,
@@ -26,37 +7,62 @@ from ui_acciones import (
     lanzar_reparacion_profunda_hilo,
 )
 from ui_overlay import recargar_tabla
+import csv
+import os
+import subprocess
+import sys
+import tkinter as tk
+from tkinter import filedialog, messagebox
+from config_db import censurar_ruta, debe_ocultar_detalle, formatear_duracion_columna, formatear_tamano
+from ui_tema import aplicar_tema
 
-def mostrar_menu_contextual(app, ev):
-        f = app.tree.identify_row(ev.y)
-        if f:
-            if f not in app.tree.selection(): app.tree.selection_set(f)
-            app.menu.tk_popup(ev.x_root, ev.y_root)
+from config_db import debe_ocultar_detalle, formatear_duracion_columna, formatear_tamano
+from ui_tema import aplicar_tema
+import subprocess
+import sys
 
-def copiar_problemas_seleccionados(app):
-        sel = app.tree.selection()
-        if not sel: return
-        lineas = []
-        for iid in sel:
-            vals = app.tree.item(iid, 'values')
-            lineas.append(' | '.join(str(v) for v in vals))
-        app.root.clipboard_clear()
-        app.root.clipboard_append('\n'.join(lineas))
-        app.var_estado.set(f'Copiado(s) {len(lineas)} problema(s) al portapapeles.')
-
-def abrir_ubicacion(app):
-        r = app._ruta_sel()
-        if r and os.path.exists(r): subprocess.Popen(["explorer", "/select,", r])
+def _abrir_ruta_sistema(ruta, seleccionar_archivo=False):
+    if not ruta or not os.path.exists(ruta):
+        return False
+    if sys.platform.startswith("win"):
+        if seleccionar_archivo and os.path.isfile(ruta):
+            subprocess.Popen(["explorer", "/select,", os.path.normpath(ruta)])
+        else:
+            os.startfile(ruta)
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", "-R", ruta] if seleccionar_archivo else ["open", ruta])
+    else:
+        subprocess.Popen(["xdg-open", os.path.dirname(ruta) if seleccionar_archivo else ruta])
+    return True
 
 def abrir_video_seleccionado(app, ev):
-        r = app._ruta_sel()
-        if r and os.path.exists(r): _abrir_ruta_sistema(r)
+    r = app._ruta_sel()
+    if not r:
+        return
+    if os.path.exists(r):
+        _abrir_ruta_sistema(r, seleccionar_archivo=False)
+        return
+    carpeta = os.path.dirname(r)
+    if carpeta and os.path.isdir(carpeta):
+        if messagebox.askyesno(
+            "Archivo no encontrado",
+            f"El vídeo ya no está en esa ruta (puede haber sido movido o borrado):\n{censurar_ruta(r)}\n\n¿Quieres abrir la carpeta donde estaba situado?"
+        ):
+            _abrir_ruta_sistema(carpeta, seleccionar_archivo=False)
+    else:
+        messagebox.showwarning(
+            "Archivo y carpeta no disponibles",
+            f"No se encuentra el archivo ni su unidad/carpeta:\n{censurar_ruta(r)}"
+        )
 
 def iniciar_recortar_video(app, rutas):
         if rutas: lanzar_recorte_hilo(app, rutas)
 
 def iniciar_pegar_audio(app, ruta):
-        if ruta and os.path.exists(ruta): lanzar_pegar_audio_hilo(app, ruta)
+    if not ruta or not os.path.exists(ruta):
+        messagebox.showwarning("Archivo no disponible", "El archivo seleccionado ya no existe o la unidad está desconectada.")
+        return
+    lanzar_pegar_audio_hilo(app, ruta)
 
 def reanalizar_seleccionado(app):
         sel = app.tree.selection()
@@ -146,11 +152,13 @@ def extender_seleccion_teclado(app, modo):
         return "break"
 
 def comparar_pistas_seleccionado(app):
-        sel = app.tree.selection()
-        if not sel: return
-        ruta = app.rutas_reales_tree.get(sel[0])
-        if ruta and os.path.exists(ruta):
-            lanzar_comparar_eliminar_pistas_hilo(app, ruta)
+    r = app._ruta_sel()
+    if not r:
+        return
+    if not os.path.exists(r):
+        messagebox.showwarning("Archivo no disponible", "El archivo seleccionado ya no existe o la unidad está desconectada.")
+        return
+    lanzar_comparar_eliminar_pistas_hilo(app, r)
 
 def al_soltar_comparar(app, event):
     from config_db import EXTENSIONES
@@ -187,3 +195,41 @@ def seleccionar_dos_para_comparar(app):
         messagebox.showinfo("Selecciona 2 archivos", "Por favor, selecciona exactamente 2 vídeos (manteniendo Ctrl o Shift).")
         return
     abrir_comparador_dos_videos(app, archivos[0], archivos[1])
+def mostrar_menu_contextual(app, ev):
+    f = app.tree.identify_row(ev.y)
+    if f:
+        if f not in app.tree.selection():
+            app.tree.selection_set(f)
+        app.menu.tk_popup(ev.x_root, ev.y_root)
+
+def abrir_ubicacion(app):
+    r = app._ruta_sel()
+    if not r:
+        return
+    if os.path.exists(r):
+        _abrir_ruta_sistema(r, seleccionar_archivo=True)
+        return
+    carpeta = os.path.dirname(r)
+    if carpeta and os.path.isdir(carpeta):
+        _abrir_ruta_sistema(carpeta, seleccionar_archivo=False)
+        app.actualizar_estado_ui(f"ℹ️ El archivo ya no existe; abierta su carpeta: {censurar_ruta(carpeta)}")
+    else:
+        messagebox.showwarning(
+            "Ruta no disponible",
+            f"Ni el archivo ni su carpeta existen actualmente:\n{censurar_ruta(r)}"
+        )
+
+def copiar_problemas_seleccionados(app):
+    sel = app.tree.selection()
+    if not sel:
+        return
+    lineas = []
+    for iid in sel:
+        vals = app.tree.item(iid, "values")
+        ruta_real = app._ruta_fila(iid)
+        if len(vals) >= 5:
+            lineas.append(f"{vals[0]} | {vals[1]} | {vals[2]} | {ruta_real} | {vals[4]}")
+    if lineas:
+        app.root.clipboard_clear()
+        app.root.clipboard_append("\n".join(lineas))
+        app.actualizar_estado_ui(f"📋 Copiado(s) {len(lineas)} problema(s) al portapapeles.")
