@@ -1,0 +1,117 @@
+import os
+import tkinter as tk
+from tkinter import ttk
+try:
+    from tkinterdnd2 import DND_FILES
+    HAS_DND = True
+except ImportError:
+    DND_FILES = None
+    HAS_DND = False
+
+from ui_acciones import (
+    lanzar_ondas_hilo,
+    lanzar_recorte_hilo,
+    lanzar_reparacion_profunda_hilo,
+)
+from ui_estadisticas import abrir_ventana_estadisticas
+from ui_tray import minimizar_a_tray
+from updater import buscar_actualizaciones
+from ventanas_ui import abrir_ventana_configuracion, abrir_ventana_diagnostico
+
+def construir_ventana_principal(app):
+        main = ttk.Frame(app.root, padding="10")
+        main.pack(fill=tk.BOTH, expand=True)
+        top = ttk.Frame(main)
+        top.pack(fill=tk.X, pady=(0, 8))
+
+        f_rutas = ttk.LabelFrame(top, text="1. Discos o carpetas (Arrastra videos aqui)", padding="8")
+        f_rutas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 8))
+        app.listbox_rutas = tk.Listbox(f_rutas, height=4, width=32, selectmode=tk.EXTENDED)
+        app.listbox_rutas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 6))
+        if HAS_DND:
+            for w in (f_rutas, app.listbox_rutas):
+                w.drop_target_register(DND_FILES)
+                w.dnd_bind("<<Drop>>", app.al_soltar_archivos)
+
+        b_rutas = ttk.Frame(f_rutas)
+        b_rutas.pack(side=tk.RIGHT, fill=tk.Y)
+        ttk.Button(b_rutas, text="+ Carpeta/Disco", command=app.agregar_ruta).pack(fill=tk.X, pady=2)
+        ttk.Button(b_rutas, text="+ Todos los Discos", command=app.agregar_todos_los_discos).pack(fill=tk.X, pady=2)
+        ttk.Button(b_rutas, text="- Quitar", command=app.quitar_ruta).pack(fill=tk.X, pady=2)
+
+        app.var_porcentaje = tk.StringVar(value="Fast")
+        app.var_segundos = tk.StringVar(value="2")
+        app.var_hwaccel = tk.StringVar(value="auto")
+        app.var_hilos = tk.StringVar(value=str(min(8, os.cpu_count() or 4)))
+        app.var_ignorar_micro = tk.BooleanVar(value=True)
+        app.var_umbral_audio = tk.StringVar(value="0%")
+        app.var_auto_update = tk.BooleanVar(value=True)
+        app.var_muestras_vocales = tk.IntVar(value=5)
+        app.var_modo_oscuro = tk.BooleanVar(value=False)
+
+        f_ctrl = ttk.LabelFrame(top, text="2. Acciones", padding="8")
+        f_ctrl.pack(side=tk.RIGHT, fill=tk.Y, padx=(8, 0))
+        f_ctrl.columnconfigure(0, weight=1, uniform="act")
+        f_ctrl.columnconfigure(1, weight=1, uniform="act")
+
+        # Columna 1 (4 botones de escaneo/datos + Borrar Progreso abajo)
+        app.btn_iniciar = ttk.Button(f_ctrl, text="▶️ Iniciar / Reanudar", command=app.iniciar_escaneo)
+        app.btn_iniciar.grid(row=0, column=0, padx=3, pady=2, sticky="ew")
+        app.btn_detener = ttk.Button(f_ctrl, text="⏸️ Pausar / Detener", command=app.detener_escaneo, state=tk.DISABLED)
+        app.btn_detener.grid(row=1, column=0, padx=3, pady=2, sticky="ew")
+        ttk.Button(f_ctrl, text="🔄 Reanalizar Selec.", command=app.reanalizar_seleccionado).grid(row=2, column=0, padx=3, pady=2, sticky="ew")
+        ttk.Button(f_ctrl, text="📄 Exportar CSV", command=app.exportar_csv).grid(row=3, column=0, padx=3, pady=2, sticky="ew")
+        app.btn_reiniciar = ttk.Button(f_ctrl, text="🗑️ Borrar Progreso", command=app.borrar_progreso)
+        app.btn_reiniciar.grid(row=4, column=0, padx=3, pady=(4, 1), sticky="ew")
+        ttk.Button(f_ctrl, text="📊 Estadísticas", command=lambda: abrir_ventana_estadisticas(app)).grid(row=4, column=1, padx=3, pady=(4, 1), sticky="ew")
+
+        # Columna 2 (4 botones de configuración y ventana)
+        ttk.Button(f_ctrl, text="⚙️ Configuración", command=lambda: abrir_ventana_configuracion(app)).grid(row=0, column=1, padx=3, pady=2, sticky="ew")
+        ttk.Button(f_ctrl, text="🌐 Buscar Actualizaciones", command=lambda: buscar_actualizaciones(app, silencioso=False)).grid(row=1, column=1, padx=3, pady=2, sticky="ew")
+        ttk.Button(f_ctrl, text="🗕 Minimizar al Tray", command=lambda: minimizar_a_tray(app)).grid(row=2, column=1, padx=3, pady=2, sticky="ew")
+        app.btn_tema = ttk.Button(f_ctrl, text="🌙 Modo Oscuro", command=app.alternar_modo_oscuro)
+        app.btn_tema.grid(row=3, column=1, padx=3, pady=2, sticky="ew")
+
+        f_prog = ttk.Frame(main)
+        f_prog.pack(fill=tk.X, pady=(0, 8))
+        app.var_estado = tk.StringVar(value="Listo.")
+        ttk.Label(f_prog, textvariable=app.var_estado, font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        app.progress = ttk.Progressbar(f_prog, mode="determinate")
+        app.progress.pack(fill=tk.X, pady=(4, 0))
+
+        f_tab = ttk.LabelFrame(main, text="Archivos con problemas (Doble clic: abrir | Clic derecho: opciones)", padding="5")
+        f_tab.pack(fill=tk.BOTH, expand=True)
+        app.tree = ttk.Treeview(f_tab, columns=("estado", "tamano", "duracion", "ruta", "detalle"), show="headings")
+        for col, txt, w in (("estado", "Estado", 115), ("tamano", "Tamaño", 85), ("duracion", "Duración (V / A / %)", 165), ("ruta", "Ruta del Archivo", 370), ("detalle", "Detalle del Fallo", 340)):
+            app.tree.heading(col, text=txt, command=lambda c=col: app.ordenar_columna(c, False))
+            app.tree.column(col, width=w, anchor="center" if col in ("estado", "duracion") else ("e" if col == "tamano" else "w"))
+        sy = ttk.Scrollbar(f_tab, orient=tk.VERTICAL, command=app.tree.yview)
+        app.tree.configure(yscrollcommand=sy.set)
+        app.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        sy.pack(side=tk.RIGHT, fill=tk.Y)
+        app.tree.bind("<Double-1>", app.abrir_video_seleccionado)
+        app.tree.bind("<Button-3>", app.mostrar_menu_contextual)
+        app.tree.bind("<Control-a>", app.seleccionar_todo_tree)
+        app.tree.bind("<Control-A>", app.seleccionar_todo_tree)
+        app.tree.bind("<Shift-Home>", lambda e: app.extender_seleccion_teclado("home"))
+        app.tree.bind("<Shift-End>", lambda e: app.extender_seleccion_teclado("end"))
+        app.tree.bind("<Shift-Prior>", lambda e: app.extender_seleccion_teclado("pgup"))
+        app.tree.bind("<Shift-Next>", lambda e: app.extender_seleccion_teclado("pgdn"))
+        app.tree.bind("<Shift-Up>", lambda e: app.extender_seleccion_teclado("up"))
+        app.tree.bind("<Shift-Down>", lambda e: app.extender_seleccion_teclado("down"))
+
+        app.menu = tk.Menu(app.root, tearoff=0)
+        app.menu.add_command(label="Abrir ubicacion", command=app.abrir_ubicacion)
+        app.menu.add_command(label="Reproducir video", command=lambda: app.abrir_video_seleccionado(None))
+        app.menu.add_command(label="Copiar problema(s) al portapapeles", command=app.copiar_problemas_seleccionados)
+        app.menu.add_separator()
+        app.menu.add_command(label="Ver grafica de ondas", command=lambda: lanzar_ondas_hilo(app, [app._ruta_sel()]) if app._ruta_sel() else None)
+        app.menu.add_command(label="Analisis profundo", command=lambda: abrir_ventana_diagnostico(app.root, app._ruta_sel()) if app._ruta_sel() else None)
+        app.menu.add_command(label="Recortar video sobrante", command=lambda: lanzar_recorte_hilo(app, [app._ruta_fila(i) for i in app.tree.selection()]))
+        app.menu.add_command(label="Pegar audio (rellenar pista incompleta)", command=lambda: app.iniciar_pegar_audio(app._ruta_sel()) if app._ruta_sel() else None)
+        app.menu.add_command(label="🎙️ Comparar / Eliminar pistas duplicadas", command=app.comparar_pistas_seleccionado)
+        app.menu.add_separator()
+        app.menu.add_command(label="Reparar videos muy rotos (reconstruccion profunda)", command=lambda: lanzar_reparacion_profunda_hilo(app, [app._ruta_fila(i) for i in app.tree.selection()]))
+        app.menu.add_command(label="Reanalizar seleccionado", command=app.reanalizar_seleccionado)
+        app.menu.add_command(label="Ignorar archivo(s)", command=app.ignorar_seleccionado)
+        app.menu.add_command(label="Ignorar directorio completo", command=app.ignorar_directorio_seleccionado)

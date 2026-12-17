@@ -1,4 +1,5 @@
-﻿import ui_tabla
+from ui_ventana_principal import construir_ventana_principal
+import ui_tabla
 import queue
 from updater import buscar_actualizaciones
 from ui_estadisticas import abrir_ventana_estadisticas
@@ -47,102 +48,7 @@ class VideoAuditorApp:
             pass
 
     def crear_interfaz(self):
-        main = ttk.Frame(self.root, padding="10")
-        main.pack(fill=tk.BOTH, expand=True)
-        top = ttk.Frame(main)
-        top.pack(fill=tk.X, pady=(0, 8))
-
-        f_rutas = ttk.LabelFrame(top, text="1. Discos o carpetas (Arrastra videos aqui)", padding="8")
-        f_rutas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 8))
-        self.listbox_rutas = tk.Listbox(f_rutas, height=4, width=32, selectmode=tk.EXTENDED)
-        self.listbox_rutas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 6))
-        if HAS_DND:
-            for w in (f_rutas, self.listbox_rutas):
-                w.drop_target_register(DND_FILES)
-                w.dnd_bind("<<Drop>>", self.al_soltar_archivos)
-
-        b_rutas = ttk.Frame(f_rutas)
-        b_rutas.pack(side=tk.RIGHT, fill=tk.Y)
-        ttk.Button(b_rutas, text="+ Carpeta/Disco", command=self.agregar_ruta).pack(fill=tk.X, pady=2)
-        ttk.Button(b_rutas, text="+ Todos los Discos", command=self.agregar_todos_los_discos).pack(fill=tk.X, pady=2)
-        ttk.Button(b_rutas, text="- Quitar", command=self.quitar_ruta).pack(fill=tk.X, pady=2)
-
-        self.var_porcentaje = tk.StringVar(value="Fast")
-        self.var_segundos = tk.StringVar(value="2")
-        self.var_hwaccel = tk.StringVar(value="auto")
-        self.var_hilos = tk.StringVar(value=str(min(8, os.cpu_count() or 4)))
-        self.var_ignorar_micro = tk.BooleanVar(value=True)
-        self.var_umbral_audio = tk.StringVar(value="0%")
-        self.var_auto_update = tk.BooleanVar(value=True)
-        self.var_muestras_vocales = tk.IntVar(value=5)
-        self.var_modo_oscuro = tk.BooleanVar(value=False)
-
-        f_ctrl = ttk.LabelFrame(top, text="2. Acciones", padding="8")
-        f_ctrl.pack(side=tk.RIGHT, fill=tk.Y, padx=(8, 0))
-        f_ctrl.columnconfigure(0, weight=1, uniform="act")
-        f_ctrl.columnconfigure(1, weight=1, uniform="act")
-
-        # Columna 1 (4 botones de escaneo/datos + Borrar Progreso abajo)
-        self.btn_iniciar = ttk.Button(f_ctrl, text="▶️ Iniciar / Reanudar", command=self.iniciar_escaneo)
-        self.btn_iniciar.grid(row=0, column=0, padx=3, pady=2, sticky="ew")
-        self.btn_detener = ttk.Button(f_ctrl, text="⏸️ Pausar / Detener", command=self.detener_escaneo, state=tk.DISABLED)
-        self.btn_detener.grid(row=1, column=0, padx=3, pady=2, sticky="ew")
-        ttk.Button(f_ctrl, text="🔄 Reanalizar Selec.", command=self.reanalizar_seleccionado).grid(row=2, column=0, padx=3, pady=2, sticky="ew")
-        ttk.Button(f_ctrl, text="📄 Exportar CSV", command=self.exportar_csv).grid(row=3, column=0, padx=3, pady=2, sticky="ew")
-        self.btn_reiniciar = ttk.Button(f_ctrl, text="🗑️ Borrar Progreso", command=self.borrar_progreso)
-        self.btn_reiniciar.grid(row=4, column=0, padx=3, pady=(4, 1), sticky="ew")
-        ttk.Button(f_ctrl, text="📊 Estadísticas", command=lambda: abrir_ventana_estadisticas(self)).grid(row=4, column=1, padx=3, pady=(4, 1), sticky="ew")
-
-        # Columna 2 (4 botones de configuración y ventana)
-        ttk.Button(f_ctrl, text="⚙️ Configuración", command=lambda: abrir_ventana_configuracion(self)).grid(row=0, column=1, padx=3, pady=2, sticky="ew")
-        ttk.Button(f_ctrl, text="🌐 Buscar Actualizaciones", command=lambda: buscar_actualizaciones(self, silencioso=False)).grid(row=1, column=1, padx=3, pady=2, sticky="ew")
-        ttk.Button(f_ctrl, text="🗕 Minimizar al Tray", command=lambda: minimizar_a_tray(self)).grid(row=2, column=1, padx=3, pady=2, sticky="ew")
-        self.btn_tema = ttk.Button(f_ctrl, text="🌙 Modo Oscuro", command=self.alternar_modo_oscuro)
-        self.btn_tema.grid(row=3, column=1, padx=3, pady=2, sticky="ew")
-
-        f_prog = ttk.Frame(main)
-        f_prog.pack(fill=tk.X, pady=(0, 8))
-        self.var_estado = tk.StringVar(value="Listo.")
-        ttk.Label(f_prog, textvariable=self.var_estado, font=("Segoe UI", 9, "bold")).pack(anchor="w")
-        self.progress = ttk.Progressbar(f_prog, mode="determinate")
-        self.progress.pack(fill=tk.X, pady=(4, 0))
-
-        f_tab = ttk.LabelFrame(main, text="Archivos con problemas (Doble clic: abrir | Clic derecho: opciones)", padding="5")
-        f_tab.pack(fill=tk.BOTH, expand=True)
-        self.tree = ttk.Treeview(f_tab, columns=("estado", "tamano", "duracion", "ruta", "detalle"), show="headings")
-        for col, txt, w in (("estado", "Estado", 115), ("tamano", "Tamaño", 85), ("duracion", "Duración (V / A / %)", 165), ("ruta", "Ruta del Archivo", 370), ("detalle", "Detalle del Fallo", 340)):
-            self.tree.heading(col, text=txt, command=lambda c=col: self.ordenar_columna(c, False))
-            self.tree.column(col, width=w, anchor="center" if col in ("estado", "duracion") else ("e" if col == "tamano" else "w"))
-        sy = ttk.Scrollbar(f_tab, orient=tk.VERTICAL, command=self.tree.yview)
-        self.tree.configure(yscrollcommand=sy.set)
-        self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        sy.pack(side=tk.RIGHT, fill=tk.Y)
-        self.tree.bind("<Double-1>", self.abrir_video_seleccionado)
-        self.tree.bind("<Button-3>", self.mostrar_menu_contextual)
-        self.tree.bind("<Control-a>", self.seleccionar_todo_tree)
-        self.tree.bind("<Control-A>", self.seleccionar_todo_tree)
-        self.tree.bind("<Shift-Home>", lambda e: self.extender_seleccion_teclado("home"))
-        self.tree.bind("<Shift-End>", lambda e: self.extender_seleccion_teclado("end"))
-        self.tree.bind("<Shift-Prior>", lambda e: self.extender_seleccion_teclado("pgup"))
-        self.tree.bind("<Shift-Next>", lambda e: self.extender_seleccion_teclado("pgdn"))
-        self.tree.bind("<Shift-Up>", lambda e: self.extender_seleccion_teclado("up"))
-        self.tree.bind("<Shift-Down>", lambda e: self.extender_seleccion_teclado("down"))
-
-        self.menu = tk.Menu(self.root, tearoff=0)
-        self.menu.add_command(label="Abrir ubicacion", command=self.abrir_ubicacion)
-        self.menu.add_command(label="Reproducir video", command=lambda: self.abrir_video_seleccionado(None))
-        self.menu.add_command(label="Copiar problema(s) al portapapeles", command=self.copiar_problemas_seleccionados)
-        self.menu.add_separator()
-        self.menu.add_command(label="Ver grafica de ondas", command=lambda: lanzar_ondas_hilo(self, [self._ruta_sel()]) if self._ruta_sel() else None)
-        self.menu.add_command(label="Analisis profundo", command=lambda: abrir_ventana_diagnostico(self.root, self._ruta_sel()) if self._ruta_sel() else None)
-        self.menu.add_command(label="Recortar video sobrante", command=lambda: lanzar_recorte_hilo(self, [self._ruta_fila(i) for i in self.tree.selection()]))
-        self.menu.add_command(label="Pegar audio (rellenar pista incompleta)", command=lambda: self.iniciar_pegar_audio(self._ruta_sel()) if self._ruta_sel() else None)
-        self.menu.add_command(label="🎙️ Comparar / Eliminar pistas duplicadas", command=self.comparar_pistas_seleccionado)
-        self.menu.add_separator()
-        self.menu.add_command(label="Reparar videos muy rotos (reconstruccion profunda)", command=lambda: lanzar_reparacion_profunda_hilo(self, [self._ruta_fila(i) for i in self.tree.selection()]))
-        self.menu.add_command(label="Reanalizar seleccionado", command=self.reanalizar_seleccionado)
-        self.menu.add_command(label="Ignorar archivo(s)", command=self.ignorar_seleccionado)
-        self.menu.add_command(label="Ignorar directorio completo", command=self.ignorar_directorio_seleccionado)
+        construir_ventana_principal(self)
 
     def ordenar_columna(self, col, reverso):
         def _clave(iid):
@@ -319,7 +225,6 @@ class VideoAuditorApp:
                 txt_estado = f"Analizando: {comp} / {len(pend)} (Analizados {analizados_base}) | Fallos nuevos {err} | Fallos viejos {fallos_viejos} | Ignorados {ignorados_tot}"
                 self.safe_after(0, lambda c=comp, t=txt_estado: (self.progress.config(value=c), self.var_estado.set(t)))
         finally:
-            escaner_activo[0] = False
             ex.shutdown(wait=False, cancel_futures=True)
         msg_fin = "Escaneo pausado." if self.stop_event.is_set() else "Escaneo finalizado."
         self.root.after(0, lambda m=msg_fin: (self.btn_iniciar.config(state=tk.NORMAL), self.btn_detener.config(state=tk.DISABLED), self.var_estado.set(m)))

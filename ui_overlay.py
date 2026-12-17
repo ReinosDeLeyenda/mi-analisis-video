@@ -1,4 +1,4 @@
-﻿import re
+import re
 import os
 import tkinter as tk
 from tkinter import ttk

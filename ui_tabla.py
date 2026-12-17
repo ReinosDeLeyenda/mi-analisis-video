@@ -1,11 +1,13 @@
-﻿import subprocess
+from config_db import debe_ocultar_detalle, formatear_duracion_columna, formatear_tamano
+from ui_tema import aplicar_tema
+import subprocess
 import sys
 
 def _abrir_ruta_sistema(ruta):
     if not ruta or not os.path.exists(ruta):
         return
     if sys.platform.startswith("win"):
-        _abrir_ruta_sistema(ruta)
+        os.startfile(ruta)
     elif sys.platform == "darwin":
         subprocess.Popen(["open", ruta])
     else:
