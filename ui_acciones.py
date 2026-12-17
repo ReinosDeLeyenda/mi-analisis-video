@@ -4,7 +4,7 @@ import os
 import subprocess
 import threading
 from tkinter import messagebox
-from config_db import censurar_ruta, debe_ocultar_detalle, formatear_duracion_columna, formatear_tamano
+from config_db import censurar_ruta, clasificar_severidad, debe_ocultar_detalle, formatear_duracion_columna, formatear_estado_visual, formatear_tamano
 from motor_ffmpeg import analizar_video_individual, obtener_duracion_stream, preparar_datos_ondas, subprocess_flags
 from ui_overlay import actualizar_overlay, mostrar_overlay, ocultar_overlay
 from ventanas_ui import abrir_ventana_ondas
@@ -43,7 +43,7 @@ def lanzar_reanalisis_hilo(app, items):
                     rep += 1
                     app.root.after(0, lambda i=iid: app.tree.delete(i) if app.tree.exists(i) else None)
                 else:
-                    app.root.after(0, lambda i=iid, e=est, r=censurar_ruta(ruta), d=det: app.tree.item(i, values=(e, formatear_tamano(tam), formatear_duracion_columna(d), r, d)))
+                    app.root.after(0, lambda i=iid, e=est, r=censurar_ruta(ruta), d=det: app.tree.item(i, values=(formatear_estado_visual(e, d), formatear_tamano(tam), formatear_duracion_columna(d), r, d), tags=(clasificar_severidad(e, d),)))
         ocultar_overlay(app)
         app.actualizar_estado_ui(f"Reanalisis completado: {rep}/{len(items)} reparados.")
     threading.Thread(target=_run, daemon=True).start()
@@ -74,6 +74,8 @@ def lanzar_recorte_hilo(app, rutas):
     def _run():
         rec = 0
         fallidos_profunda = list()
+        recortados_ok = list()
+        recortados_fail = list()
         omitidos_motivos = list()
         confirmar_lote = [None]
         try:
@@ -159,8 +161,15 @@ def lanzar_recorte_hilo(app, rutas):
 
                 temp_out = os.path.join(os.path.dirname(ruta_video), f"TEMP_REC_{nombre}")
                 actualizar_overlay(app, f"Recortando {nombre}...")
-                cmd = ["ffmpeg", "-y", "-v", "error", "-i", ruta_video, "-t", str(max(1.0, fin_audio - 0.5)), "-map", "0:v", "-map", "0:a", "-map", "0:s?", "-map_metadata", "-1", "-c", "copy", temp_out]
+                t_corte_str = str(max(1.0, fin_audio if (dur_pista_v > 10 and abs(dur_pista_v - fin_audio) <= 2.0) else (fin_audio - 0.5)))
+                cmd = ["ffmpeg", "-y", "-v", "error", "-i", ruta_video, "-t", t_corte_str, "-map", "0:v", "-map", "0:a", "-map", "0:s?", "-map_metadata", "-1", "-c", "copy", temp_out]
                 r_ff = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180, creationflags=subprocess_flags())
+                if r_ff.returncode != 0:
+                    fps_v = videos[0].get("r_frame_rate", "25/1") if videos else "25/1"
+                    if not fps_v or fps_v == "0/0":
+                        fps_v = "25/1"
+                    cmd_setts = ["ffmpeg", "-y", "-v", "error", "-i", ruta_video, "-t", t_corte_str, "-map", "0:v:0", "-map", "0:a?", "-map_metadata", "-1", "-c", "copy", "-bsf:v", f"setts=pts=N/({fps_v})/TB:dts=N/({fps_v})/TB", temp_out]
+                    r_ff = subprocess.run(cmd_setts, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180, creationflags=subprocess_flags())
 
                 exito_corte = False
                 if r_ff.returncode == 0 and os.path.exists(temp_out) and os.path.getsize(temp_out) > 1024:
@@ -174,6 +183,27 @@ def lanzar_recorte_hilo(app, rutas):
                         os.rename(temp_out, ruta_video)
                         rec += 1
                         exito_corte = True
+                        actualizar_overlay(app, f"Verificando recorte en {nombre}...")
+                        tam_nuevo = os.path.getsize(ruta_video)
+                        pct_aud = -1 if app.var_porcentaje.get() in ("Fast", "Turbo") else int(app.var_porcentaje.get())
+                        seg_aud = int(app.var_segundos.get())
+                        hw_aud = None if app.var_hwaccel.get() == "none" else app.var_hwaccel.get()
+                        ign_aud = bool(app.var_ignorar_micro.get())
+                        res_re = analizar_video_individual(ruta_video, tam_nuevo, pct_aud, seg_aud, hw_aud, ign_aud, threading.Event())
+                        if res_re:
+                            _, t_re, est_re, det_re = res_re
+                            app.db.guardar_resultado(ruta_video, t_re, est_re, det_re)
+                            iids_match = [k for k, v in app.rutas_reales_tree.items() if v == ruta_video]
+                            if est_re == "OK":
+                                recortados_ok.append(nombre)
+                                for i_m in iids_match:
+                                    app.root.after(0, lambda i=i_m: app.tree.delete(i) if app.tree.exists(i) else None)
+                            else:
+                                recortados_fail.append(f"{nombre} (sigue con aviso: {det_re[:80]})")
+                                for i_m in iids_match:
+                                    app.root.after(0, lambda i=i_m, e=est_re, tm=t_re, r=censurar_ruta(ruta_video), d=det_re: app.tree.item(i, values=(formatear_estado_visual(e, d), formatear_tamano(tm), formatear_duracion_columna(d), r, d), tags=(clasificar_severidad(e, d),)) if app.tree.exists(i) else None)
+                        else:
+                            recortados_ok.append(nombre)
 
                 if not exito_corte:
                     if os.path.exists(temp_out):
@@ -183,9 +213,22 @@ def lanzar_recorte_hilo(app, rutas):
                         except Exception:
                             pass
                     fallidos_profunda.append(ruta_video)
+                    recortados_fail.append(nombre)
         finally:
             ocultar_overlay(app)
-        app.actualizar_estado_ui(f"Recorte finalizado: {rec}/{len(rutas)} archivo(s).")
+        app.actualizar_estado_ui(f"Recorte finalizado: {len(recortados_ok)}/{len(rutas)} archivo(s) OK.")
+        if recortados_ok or recortados_fail:
+            partes_msg = list()
+            if recortados_ok:
+                lista_ok = "\n".join(f"  • {n}" for n in recortados_ok[:15])
+                if len(recortados_ok) > 15: lista_ok += f"\n  ... y {len(recortados_ok)-15} más."
+                partes_msg.append(f"✅ Vídeo(s) recortado(s) exitosamente ({len(recortados_ok)}):\n{lista_ok}")
+            if recortados_fail:
+                lista_fail = "\n".join(f"  • {n}" for n in recortados_fail[:15])
+                if len(recortados_fail) > 15: lista_fail += f"\n  ... y {len(recortados_fail)-15} más."
+                partes_msg.append(f"❌ Ha fallado el intento de recortar ({len(recortados_fail)}):\n{lista_fail}")
+            msg_resumen = "\n\n".join(partes_msg)
+            app.root.after(0, lambda m=msg_resumen: messagebox.showinfo("Resultado del recorte", m))
         if omitidos_motivos:
             resumen_om = "\n".join(omitidos_motivos[:15])
             if len(omitidos_motivos) > 15: resumen_om += f"\n... y {len(omitidos_motivos)-15} más."
@@ -310,7 +353,7 @@ def lanzar_reparacion_profunda_hilo(app, rutas):
                 else:
                     dur_obj = float(datos.get("format", {}).get("duration", 0))
 
-                ext_raw = ".hevc" if v_codec in ("hevc", "h265") else ".h264"
+                ext_raw = {"hevc": ".hevc", "h265": ".hevc", "mpeg4": ".m4v", "mpeg2video": ".m2v"}.get(v_codec, ".h264")
                 pid = os.getpid()
                 raw_v = os.path.join(temp_dir, f"rep_raw_{pid}{ext_raw}")
                 tmp_mp4 = os.path.join(temp_dir, f"rep_tmp_{pid}.mkv")

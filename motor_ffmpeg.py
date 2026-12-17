@@ -218,8 +218,19 @@ def analizar_video_individual(ruta_video, tamano, paso_pct, seg_muestra, hwaccel
                 dur_v_real, total_frames = obtener_duracion_real_frames(ruta_video, streams_v[0].get("r_frame_rate", "25/1"))
 
             if dur_v_real > 10 and (duracion - dur_v_real) > 10 and (abs(dur_v_real - max_audio) <= 15 or abs(dur_v_real - min_audio_ok) <= 15):
+                # Verificar con ffmpeg que realmente no existen fotogramas tras dur_v_real (evita falsos positivos en VFR / r_frame_rate doble)
+                cmd_vfr = ["ffmpeg", "-v", "info", "-ss", f"{dur_v_real + 8.0:.2f}", "-i", ruta_video, "-t", "2", "-f", "null", "-"]
+                res_vfr = subprocess.run(cmd_vfr, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15, creationflags=subprocess_flags())
+                err_vfr = res_vfr.stderr or ""
+                if "Output file is empty" not in err_vfr and not re.search(r"frame=\s*0\b", err_vfr):
+                    dur_v_real = duracion
+            if dur_v_real > 10 and (duracion - dur_v_real) > 10 and (abs(dur_v_real - max_audio) <= 15 or abs(dur_v_real - min_audio_ok) <= 15):
                 extra_fr = f" [{total_frames} frames]" if total_frames > 0 else ""
-                problemas.append(f"Contenedor más largo que vídeo y audio (Vídeo/Audio: {fmt_hms(dur_v_real)}{extra_fr} vs Contenedor: {fmt_hms(duracion)} -> Recortable)")
+                pct_perdido = ((duracion - dur_v_real) / duracion) * 100.0
+                if pct_perdido >= 25.0:
+                    problemas.append(f"Vídeo truncado / incompleto (-{pct_perdido:.1f}%, corte real en {fmt_hms(dur_v_real)}{extra_fr} vs cabecera {fmt_hms(duracion)} -> Buscar otra fuente)")
+                else:
+                    problemas.append(f"Contenedor más largo que vídeo y audio (Vídeo/Audio: {fmt_hms(dur_v_real)}{extra_fr} vs Contenedor: {fmt_hms(duracion)} -> Recortable)")
                 duracion = dur_v_real
             elif (duracion - max_audio) > 10:
                 cmd_fin = ["ffmpeg", "-v", "error", "-ss", str(max_audio + 5), "-i", ruta_video, "-t", "2", "-f", "null", "-"]
@@ -361,16 +372,18 @@ def generar_mapa_video(ruta_video, duracion_seg, stream_v=None):
 
     corte_negro = fin_real_v
     if fin_real_v > 30:
-        for pct_chk in (0.75, 0.85, 0.92, 0.96):
+        # Comprobar desde atrás hacia adelante (99%, 96%, 92%, 85%) para no confundir un fundido intermedio con el fin real
+        for pct_chk in (0.99, 0.96, 0.92, 0.85):
             t_chk = fin_real_v * pct_chk
             cmd_b = ["ffmpeg", "-v", "info", "-ss", f"{t_chk:.2f}", "-i", ruta_video, "-frames:v", "1", "-vf", "blackframe=amount=98:threshold=32", "-f", "null", "-"]
             try:
                 rb = subprocess.run(cmd_b, capture_output=True, text=True, timeout=8, creationflags=subprocess_flags())
                 if "pblack:" in (rb.stderr or ""):
-                    corte_negro = min(corte_negro, t_chk)
+                    corte_negro = t_chk
+                else:
                     break
             except Exception:
-                pass
+                break
 
     if corte_negro > ini_bloque:
         segmentos.append((ini_bloque, corte_negro, True))

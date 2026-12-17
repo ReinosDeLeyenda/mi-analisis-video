@@ -73,6 +73,9 @@ MICRO_ERRORES = (
     "Decode error rate",
     "exceeds containing master element",
     "invalid as first byte of an ebml number",
+    "luma_log2_weight_denom",
+    "ignoring overflow at",
+    "left block unavailable",
     "new coupling strategy",
     "invalid spectral extension",
     "invalid or unsupported",
@@ -194,7 +197,7 @@ def debe_ocultar_detalle(detalle, ignorar_micro, umbral_audio_pct):
     if not partes:
         return False
     for p in partes:
-        if ignorar_micro and any(m.lower() in p.lower() for m in MICRO_ERRORES):
+        if ignorar_micro and (any(m.lower() in p.lower() for m in MICRO_ERRORES) or ("invalid nal unit size" in p.lower() and detalle.lower().count("invalid nal unit size") == 1)):
             continue
         m_aud = re.search(r"Audio \[.*?\] incompleto \((?:-[\d\.]+%,\s*)?(\d+):(\d+) vs vídeo (\d+):(\d+)\)", p)
         if m_aud and umbral_audio_pct > 0:
@@ -247,14 +250,17 @@ def clasificar_severidad(estado, detalle):
         "pista de audio secundaria estira el archivo",
         "todas las pistas acaban antes",
         "contenedor estirado por subtítulos",
-        "contenedor más largo que vídeo y audio"
+        "contenedor más largo que vídeo y audio",
+        "sin fotogramas reales"
     )):
         return "recortable"
 
     # 2. ROJO: Corruptos graves, DRM, sin pistas, truncados o bloques EBML/H264 rotos (reemplazar fuente)
     if est_up == "CORRUPTO_CABECERA" or len(re.findall(r"\[\d+%", det_low)) >= 2 or any(k in det_low for k in (
         "drm", "enca", "sin pista de audio", "sin pista de vídeo", "sin pistas",
-        "timeout decodificando", "vídeo truncado/corrupto", 
+        "timeout decodificando", "vídeo truncado/corrupto",
+        "vídeo truncado / incompleto",
+        "buscar otra fuente", 
            "cabac", "error while decoding mb",
         "moov atom not found", "invalid data found"
     )):
