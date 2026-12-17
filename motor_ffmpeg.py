@@ -532,14 +532,14 @@ def analizar_pistas_duplicadas_vocal(ruta_video, num_muestras=5):
             cmd = [
                 "ffmpeg", "-v", "error", "-ss", f"{t_ini:.1f}", "-t", "20", "-i", ruta_video,
                 "-map", f"0:a:{idx_a}", "-af", "highpass=f=300,lowpass=f=3400",
-                "-ac", "1", "-ar", "200", "-f", "s16le", "-"
+                "-ac", "1", "-ar", "8000", "-f", "s16le", "-"
             ]
             try:
                 res = subprocess.run(cmd, capture_output=True, timeout=15, creationflags=subprocess_flags())
                 if res.returncode == 0 and len(res.stdout) >= 200:
                     n = len(res.stdout) // 2
                     m = struct.unpack(f"<{n}h", res.stdout[:n*2])
-                    bloques.extend([math.sqrt(sum(x*x for x in m[i:i+10]) / 10.0) for i in range(0, n - 10, 10)])
+                    bloques.extend([math.sqrt(sum(x*x for x in m[i:i+400]) / 400.0) for i in range(0, n - 400, 400)])
             except Exception:
                 pass
         return bloques
@@ -613,8 +613,8 @@ def analizar_mejor_pista_donante(ruta_video, idx_corta, indices_candidatas, t_co
     es_solo_musica = False
     idx_ref_falta = indices_candidatas[0]
     try:
-        cmd_full = ["ffmpeg", "-v", "error", "-ss", f"{t_corte:.1f}", "-t", f"{tramo_falta:.1f}", "-i", ruta_video, "-map", f"0:a:{idx_ref_falta}", "-ac", "1", "-ar", "200", "-f", "s16le", "-"]
-        cmd_voz = ["ffmpeg", "-v", "error", "-ss", f"{t_corte:.1f}", "-t", f"{tramo_falta:.1f}", "-i", ruta_video, "-map", f"0:a:{idx_ref_falta}", "-af", "highpass=f=300,lowpass=f=3400", "-ac", "1", "-ar", "200", "-f", "s16le", "-"]
+        cmd_full = ["ffmpeg", "-v", "error", "-ss", f"{t_corte:.1f}", "-t", f"{tramo_falta:.1f}", "-i", ruta_video, "-map", f"0:a:{idx_ref_falta}", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"]
+        cmd_voz = ["ffmpeg", "-v", "error", "-ss", f"{t_corte:.1f}", "-t", f"{tramo_falta:.1f}", "-i", ruta_video, "-map", f"0:a:{idx_ref_falta}", "-af", "highpass=f=300,lowpass=f=3400", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"]
         rf = subprocess.run(cmd_full, capture_output=True, timeout=15, creationflags=subprocess_flags())
         rv = subprocess.run(cmd_voz, capture_output=True, timeout=15, creationflags=subprocess_flags())
         if len(rf.stdout) > 200 and len(rv.stdout) > 200:
@@ -635,13 +635,13 @@ def analizar_mejor_pista_donante(ruta_video, idx_corta, indices_candidatas, t_co
     dur_prev = max(10.0, min(45.0, t_corte - t_prev - 1.0))
 
     def _huella_prev(idx_a):
-        cmd = ["ffmpeg", "-v", "error", "-ss", f"{t_prev:.1f}", "-t", f"{dur_prev:.1f}", "-i", ruta_video, "-map", f"0:a:{idx_a}", "-af", "highpass=f=300,lowpass=f=3400", "-ac", "1", "-ar", "200", "-f", "s16le", "-"]
+        cmd = ["ffmpeg", "-v", "error", "-ss", f"{t_prev:.1f}", "-t", f"{dur_prev:.1f}", "-i", ruta_video, "-map", f"0:a:{idx_a}", "-af", "highpass=f=300,lowpass=f=3400", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"]
         try:
             res = subprocess.run(cmd, capture_output=True, timeout=15, creationflags=subprocess_flags())
             if res.returncode == 0 and len(res.stdout) >= 200:
                 n = len(res.stdout) // 2
                 m = struct.unpack(f"<{n}h", res.stdout[:n*2])
-                return [math.sqrt(sum(x*x for x in m[i:i+10]) / 10.0) for i in range(0, n - 10, 10)]
+                return [math.sqrt(sum(x*x for x in m[i:i+400]) / 400.0) for i in range(0, n - 400, 400)]
         except Exception:
             pass
         return []
