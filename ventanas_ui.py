@@ -322,6 +322,8 @@ def abrir_ventana_configuracion(app):
     ttk.Label(frm, text="Ignorar audio corto (<):").grid(row=2, column=0, columnspan=2, padx=4, pady=6, sticky="w")
     cb_aud = ttk.Combobox(frm, textvariable=app.var_umbral_audio, width=8, state="readonly", values=("0%", "5%", "10%", "15%", "20%"))
     cb_aud.grid(row=2, column=2, padx=4, pady=6, sticky="w")
+    ttk.Label(frm, text="Muestras vocales:").grid(row=2, column=3, padx=4, pady=6, sticky="e")
+    ttk.Spinbox(frm, from_=2, to=15, textvariable=app.var_muestras_vocales, width=5).grid(row=2, column=4, padx=4, pady=6, sticky="w")
 
     ttk.Checkbutton(frm, text="Ignorar micro-errores imperceptibles (1 paquete/frame)", variable=app.var_ignorar_micro).grid(row=3, column=0, columnspan=4, padx=4, pady=6, sticky="w")
     ttk.Checkbutton(frm, text="Buscar actualizaciones automáticamente al iniciar", variable=app.var_auto_update).grid(row=4, column=0, columnspan=4, padx=4, pady=6, sticky="w")

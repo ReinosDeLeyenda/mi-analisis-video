@@ -73,6 +73,27 @@ def detectar_saltos_audio(ruta_video, umbral_seg=15.0):
         pass
     return saltos
 
+def obtener_duracion_real_audio(ruta_video, audio_idx, dur_tag, dur_video):
+    # Comprobar si existen paquetes de audio reales más allá del Tag DURATION
+    if dur_tag <= 0 or (dur_video - dur_tag) <= 10:
+        return dur_tag
+    t_test = min(dur_video - 3.0, dur_tag + (dur_video - dur_tag) * 0.85)
+    if t_test <= dur_tag + 2.0:
+        return dur_tag
+    cmd = ["ffmpeg", "-v", "error", "-ss", f"{t_test:.2f}", "-i", ruta_video, "-map", f"0:a:{audio_idx}", "-t", "1.5", "-f", "null", "-"]
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=12, creationflags=subprocess_flags())
+        # Si ffmpeg decodifica sin error y no sale vacío, la pista de audio sigue viva hasta el final
+        if res.returncode == 0 and not (res.stderr or "").strip():
+            # Verificar con ffprobe si realmente leyó paquetes en ese tramo
+            cmd_p = ["ffprobe", "-v", "error", "-read_intervals", f"{t_test:.1f}%+2", "-select_streams", f"a:{audio_idx}", "-show_entries", "packet=pts_time", "-of", "default=noprint_wrappers=1:nokey=1", ruta_video]
+            rp = subprocess.run(cmd_p, capture_output=True, text=True, timeout=12, creationflags=subprocess_flags())
+            pts = [float(x) for x in (rp.stdout or "").splitlines() if x.strip()]
+            if pts and max(pts) > dur_tag + 5.0:
+                return dur_video
+    except Exception:
+        pass
+    return dur_tag
 def obtener_duracion_real_frames(ruta_video, r_frame_rate):
     try:
         num, den = r_frame_rate.split("/")
@@ -92,29 +113,47 @@ def obtener_duracion_real_frames(ruta_video, r_frame_rate):
     return 0.0, 0
 def analizar_contenido_post_audio(ruta_video, punto_corte, duracion_total):
     tramo = duracion_total - punto_corte
-    if tramo < 15:
+    if tramo < 8:
         return ""
-    puntos = [punto_corte + tramo * 0.25, punto_corte + tramo * 0.65]
-    negros = 0
-    validos = 0
+    puntos = [punto_corte + tramo * 0.25, punto_corte + tramo * 0.55, punto_corte + tramo * 0.80]
+    negros_puros = 0
+    creditos = 0
+    escena_activa = 0
+
     for t_chk in puntos:
-        if t_chk >= duracion_total - 2:
+        if t_chk >= duracion_total - 1.5:
             continue
         cmd = [
             "ffmpeg", "-v", "info", "-ss", f"{t_chk:.2f}", "-i", ruta_video,
-            "-frames:v", "1", "-vf", "blackframe=amount=98:threshold=32", "-f", "null", "-"
+            "-frames:v", "1", "-vf", "signalstats,metadata=mode=print",
+            "-f", "null", "-"
         ]
         try:
             res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15, creationflags=subprocess_flags())
-            validos += 1
-            if "pblack:" in (res.stderr or ""):
-                negros += 1
+            out = res.stderr or ""
+            m_avg = re.search(r"lavfi\.signalstats\.YAVG=([\d\.]+)", out)
+            m_max = re.search(r"lavfi\.signalstats\.YMAX=([\d\.]+)", out)
+            m_sat = re.search(r"lavfi\.signalstats\.SATAVG=([\d\.]+)", out)
+            if m_avg and m_max:
+                yavg = float(m_avg.group(1))
+                ymax = float(m_max.group(1))
+                satavg = float(m_sat.group(1)) if m_sat else 50.0
+                if yavg <= 19.0 and ymax <= 30.0:
+                    negros_puros += 1
+                elif (yavg <= 65.0 and ymax >= 155.0) or (yavg <= 75.0 and satavg <= 18.0 and ymax >= 150.0):
+                    creditos += 1
+                else:
+                    escena_activa += 1
         except Exception:
             pass
-    if validos == 0:
+
+    total_m = negros_puros + creditos + escena_activa
+    if total_m == 0:
         return ""
-    if negros == validos:
+    if negros_puros == total_m:
         return " | Post-audio: Pantalla en negro (Recortable)"
+    if creditos >= 1 and creditos >= escena_activa:
+        return " | Post-audio: Créditos finales (Sugerido: Pegar audio)"
     return " | Post-audio: Imagen activa (Posible otro programa o pista cortada)"
 def analizar_video_individual(ruta_video, tamano, paso_pct, seg_muestra, hwaccel, ignorar_micro, stop_event):
     if tamano == 0:
@@ -168,31 +207,31 @@ def analizar_video_individual(ruta_video, tamano, paso_pct, seg_muestra, hwaccel
 
     if duracion > 15 and tiene_audio and Path(ruta_video).suffix.lower() != ".avi":
         streams_v = [s for s in streams if s.get("codec_type") == "video"]
-        audios_info = [(s.get("tags", {}).get("language", f"#{i}").upper(), obtener_duracion_stream(s)) for i, s in enumerate(streams) if s.get("codec_type") == "audio"]
+        audios_info = [(s.get("tags", {}).get("language", f"#{idx_a + 1}").upper(), obtener_duracion_real_audio(ruta_video, idx_a, obtener_duracion_stream(s), duracion)) for idx_a, s in enumerate([st for st in streams if st.get("codec_type") == "audio"])]
         durs_validas = [d for _, d in audios_info if d > 0]
         if durs_validas:
             max_audio = max(durs_validas)
-            if (duracion - max_audio) > 10:
-                dur_v_real = obtener_duracion_stream(streams_v[0]) if streams_v else 0.0
-                total_frames = 0
-                if (dur_v_real <= 0 or abs(dur_v_real - duracion) <= 5) and streams_v:
-                    dur_v_real, total_frames = obtener_duracion_real_frames(ruta_video, streams_v[0].get("r_frame_rate", "25/1"))
+            min_audio_ok = min(durs_validas)
+            dur_v_real = obtener_duracion_stream(streams_v[0]) if streams_v else 0.0
+            total_frames = 0
+            if (duracion - min_audio_ok) > 10 and (dur_v_real <= 0 or abs(dur_v_real - duracion) <= 5) and streams_v:
+                dur_v_real, total_frames = obtener_duracion_real_frames(ruta_video, streams_v[0].get("r_frame_rate", "25/1"))
 
-                if dur_v_real > 10 and abs(dur_v_real - max_audio) <= 12 and (duracion - dur_v_real) > 10:
-                    extra_fr = f" [{total_frames} frames]" if total_frames > 0 else ""
-                    problemas.append(f"Contenedor más largo que vídeo y audio (Vídeo/Audio: {fmt_hms(dur_v_real)}{extra_fr} vs Contenedor: {fmt_hms(duracion)} -> Recortable)")
-                    duracion = dur_v_real
+            if dur_v_real > 10 and (duracion - dur_v_real) > 10 and (abs(dur_v_real - max_audio) <= 15 or abs(dur_v_real - min_audio_ok) <= 15):
+                extra_fr = f" [{total_frames} frames]" if total_frames > 0 else ""
+                problemas.append(f"Contenedor más largo que vídeo y audio (Vídeo/Audio: {fmt_hms(dur_v_real)}{extra_fr} vs Contenedor: {fmt_hms(duracion)} -> Recortable)")
+                duracion = dur_v_real
+            elif (duracion - max_audio) > 10:
+                cmd_fin = ["ffmpeg", "-v", "error", "-ss", str(max_audio + 5), "-i", ruta_video, "-t", "2", "-f", "null", "-"]
+                res_fin = subprocess.run(cmd_fin, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, creationflags=subprocess_flags())
+                if res_fin.returncode != 0 or (res_fin.stderr or "").strip():
+                    problemas.append(f"Vídeo truncado/corrupto al final (corte en {fmt_hms(max_audio)} vs cabecera {fmt_hms(duracion)})")
                 else:
-                    cmd_fin = ["ffmpeg", "-v", "error", "-ss", str(max_audio + 5), "-i", ruta_video, "-t", "2", "-f", "null", "-"]
-                    res_fin = subprocess.run(cmd_fin, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, creationflags=subprocess_flags())
-                    if res_fin.returncode != 0 or (res_fin.stderr or "").strip():
-                        problemas.append(f"Vídeo truncado/corrupto al final (corte en {fmt_hms(max_audio)} vs cabecera {fmt_hms(duracion)})")
-                    else:
-                        info_post = analizar_contenido_post_audio(ruta_video, max_audio, duracion)
-                        for lang, dur_a in audios_info:
-                            if dur_a > 0 and (duracion - dur_a) > 10:
-                                pct_f = ((duracion - dur_a) / duracion) * 100.0
-                                problemas.append(f"Audio [{lang}] incompleto (-{pct_f:.1f}%, {fmt_hms(dur_a)} vs vídeo {fmt_hms(duracion)}{info_post})")
+                    info_post = analizar_contenido_post_audio(ruta_video, max_audio, duracion)
+                    for lang, dur_a in audios_info:
+                        if dur_a > 0 and (duracion - dur_a) > 10:
+                            pct_f = ((duracion - dur_a) / duracion) * 100.0
+                            problemas.append(f"Audio [{lang}] incompleto (-{pct_f:.1f}%, {fmt_hms(dur_a)} vs vídeo {fmt_hms(duracion)}{info_post})")
             else:
                 for lang, dur_a in audios_info:
                     if dur_a > 0 and (duracion - dur_a) > 10:
@@ -416,3 +455,80 @@ def preparar_datos_ondas(videos, ignorar_micro, cb_progreso=None):
         resultados_por_video.append((vid, nombre, duracion_seg, pistas_render, saltos_vid, mapa_vid))
 
     return resultados_por_video, ancho_w
+
+def analizar_pistas_duplicadas_vocal(ruta_video, num_muestras=5):
+    import math, struct
+    rp = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=index,codec_name,channels:stream_tags=language,title,DURATION", "-select_streams", "a", "-of", "json", ruta_video],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, creationflags=subprocess_flags()
+    )
+    info = json.loads(rp.stdout or "{}")
+    dur_tot = float(info.get("format", {}).get("duration", 0))
+    streams = info.get("streams", [])
+    if len(streams) < 2 or dur_tot <= 30:
+        return {"pistas": [], "comparativas": [], "candidatas_borrar": []}
+
+    pistas_meta = []
+    for idx, s in enumerate(streams):
+        tags = s.get("tags", {})
+        dur_s = obtener_duracion_real_audio(ruta_video, idx, obtener_duracion_stream(s), dur_tot)
+        pistas_meta.append({
+            "idx": idx,
+            "codec": s.get("codec_name", ""),
+            "ch": s.get("channels", 0),
+            "lang": tags.get("language", "N/A"),
+            "title": tags.get("title", ""),
+            "dur": dur_s
+        })
+
+    n_m = max(2, min(15, int(num_muestras or 5)))
+    dur_min_valida = min([p["dur"] for p in pistas_meta if p["dur"] > 30] or [dur_tot])
+    limite_t = max(35.0, dur_min_valida - 15.0)
+    paso = limite_t / (n_m + 1)
+    puntos = [paso * (k + 1) for k in range(n_m)]
+
+    def _huella(idx_a):
+        bloques = []
+        for t_ini in puntos:
+            cmd = [
+                "ffmpeg", "-v", "error", "-ss", f"{t_ini:.1f}", "-t", "20", "-i", ruta_video,
+                "-map", f"0:a:{idx_a}", "-af", "highpass=f=300,lowpass=f=3400",
+                "-ac", "1", "-ar", "200", "-f", "s16le", "-"
+            ]
+            try:
+                res = subprocess.run(cmd, capture_output=True, timeout=15, creationflags=subprocess_flags())
+                if res.returncode == 0 and len(res.stdout) >= 200:
+                    n = len(res.stdout) // 2
+                    m = struct.unpack(f"<{n}h", res.stdout[:n*2])
+                    bloques.extend([math.sqrt(sum(x*x for x in m[i:i+10]) / 10.0) for i in range(0, n - 10, 10)])
+            except Exception:
+                pass
+        return bloques
+
+    def _corr(a, b):
+        n = min(len(a), len(b))
+        if n < 30:
+            return 0.0
+        a, b = a[:n], b[:n]
+        ma, mb = sum(a)/n, sum(b)/n
+        num = sum((x - ma)*(y - mb) for x, y in zip(a, b))
+        den = math.sqrt(sum((x - ma)**2 for x in a) * sum((y - mb)**2 for y in b))
+        return (num / den * 100.0) if den > 0 else 0.0
+
+    huellas = [_huella(i) for i in range(len(streams))]
+    comparativas = []
+    candidatas = set()
+
+    for i in range(len(streams)):
+        for j in range(i + 1, len(streams)):
+            sim = _corr(huellas[i], huellas[j])
+            comparativas.append((i, j, sim))
+            if sim >= 85.0:
+                di, dj = pistas_meta[i]["dur"], pistas_meta[j]["dur"]
+                if di > 0 and dj > 0:
+                    if (di - dj) > 15:
+                        candidatas.add((j, i, sim))
+                    elif (dj - di) > 15:
+                        candidatas.add((i, j, sim))
+
+    return {"pistas": pistas_meta, "comparativas": comparativas, "candidatas_borrar": sorted(candidatas)}

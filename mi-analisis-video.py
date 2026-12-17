@@ -14,7 +14,7 @@ except ImportError:
 from config_db import EXTENSIONES, GestorPersistencia, censurar_ruta, debe_ocultar_detalle, formatear_duracion_columna, formatear_tamano
 from ffmpeg_setup import asegurar_ffmpeg_en_path, ffmpeg_disponible, verificar_o_descargar_ffmpeg
 from motor_ffmpeg import analizar_video_individual
-from ui_acciones import lanzar_ondas_hilo, lanzar_pegar_audio_hilo, lanzar_reanalisis_hilo, lanzar_recorte_hilo, lanzar_reparacion_profunda_hilo
+from ui_acciones import lanzar_comparar_eliminar_pistas_hilo, lanzar_ondas_hilo, lanzar_pegar_audio_hilo, lanzar_reanalisis_hilo, lanzar_recorte_hilo, lanzar_reparacion_profunda_hilo
 from ui_overlay import ToolTip, recargar_tabla
 from ui_tray import minimizar_a_tray
 from ui_tema import aplicar_tema
@@ -72,6 +72,7 @@ class VideoAuditorApp:
         self.var_ignorar_micro = tk.BooleanVar(value=True)
         self.var_umbral_audio = tk.StringVar(value="0%")
         self.var_auto_update = tk.BooleanVar(value=True)
+        self.var_muestras_vocales = tk.IntVar(value=5)
         self.var_modo_oscuro = tk.BooleanVar(value=False)
 
         f_ctrl = ttk.LabelFrame(top, text="2. Acciones", padding="8")
@@ -134,6 +135,7 @@ class VideoAuditorApp:
         self.menu.add_command(label="Analisis profundo", command=lambda: abrir_ventana_diagnostico(self.root, self._ruta_sel()) if self._ruta_sel() else None)
         self.menu.add_command(label="Recortar video sobrante", command=lambda: lanzar_recorte_hilo(self, [self._ruta_fila(i) for i in self.tree.selection()]))
         self.menu.add_command(label="Pegar audio (rellenar pista incompleta)", command=lambda: self.iniciar_pegar_audio(self._ruta_sel()) if self._ruta_sel() else None)
+        self.menu.add_command(label="🎙️ Comparar / Eliminar pistas duplicadas", command=self.comparar_pistas_seleccionado)
         self.menu.add_separator()
         self.menu.add_command(label="Reparar videos muy rotos (reconstruccion profunda)", command=lambda: lanzar_reparacion_profunda_hilo(self, [self._ruta_fila(i) for i in self.tree.selection()]))
         self.menu.add_command(label="Reanalizar seleccionado", command=self.reanalizar_seleccionado)
@@ -185,12 +187,13 @@ class VideoAuditorApp:
         self.var_ignorar_micro.set(bool(self.config.get("ignorar_microerrores", True)))
         self.var_umbral_audio.set(f"{int(self.config.get('umbral_audio_pct', 0))}%")
         self.var_auto_update.set(bool(self.config.get("auto_update", True)))
+        self.var_muestras_vocales.set(int(self.config.get("muestras_vocales", 5) or 5))
         self.var_modo_oscuro.set(bool(self.config.get("modo_oscuro", False)))
         aplicar_tema(self)
         recargar_tabla(self)
 
     def guardar_config_actual(self):
-        self.config.update({"rutas": self.rutas, "porcentaje": self.var_porcentaje.get(), "segundos": int(self.var_segundos.get()), "hwaccel": self.var_hwaccel.get(), "hilos": int(self.var_hilos.get()), "ignorar_microerrores": bool(self.var_ignorar_micro.get()), "umbral_audio_pct": int(str(self.var_umbral_audio.get()).replace("%", "") or 0), "auto_update": bool(self.var_auto_update.get()), "modo_oscuro": bool(self.var_modo_oscuro.get())})
+        self.config.update({"rutas": self.rutas, "porcentaje": self.var_porcentaje.get(), "segundos": int(self.var_segundos.get()), "hwaccel": self.var_hwaccel.get(), "hilos": int(self.var_hilos.get()), "ignorar_microerrores": bool(self.var_ignorar_micro.get()), "umbral_audio_pct": int(str(self.var_umbral_audio.get()).replace("%", "") or 0), "auto_update": bool(self.var_auto_update.get()), "muestras_vocales": int(self.var_muestras_vocales.get() or 5), "modo_oscuro": bool(self.var_modo_oscuro.get())})
         self.db.guardar_config(self.config)
 
     def agregar_ruta(self):
@@ -238,6 +241,7 @@ class VideoAuditorApp:
         if messagebox.askyesno("Confirmar", "Borrar historial?"):
             self.db.borrar_todo()
             self.var_auto_update.set(bool(self.config.get("auto_update", True)))
+        self.var_muestras_vocales.set(int(self.config.get("muestras_vocales", 5) or 5))
         self.var_modo_oscuro.set(bool(self.config.get("modo_oscuro", False)))
         aplicar_tema(self)
         recargar_tabla(self)
@@ -388,6 +392,7 @@ class VideoAuditorApp:
         self.config["carpetas_ignoradas"] = actuales
         self.guardar_config_actual()
         self.var_auto_update.set(bool(self.config.get("auto_update", True)))
+        self.var_muestras_vocales.set(int(self.config.get("muestras_vocales", 5) or 5))
         self.var_modo_oscuro.set(bool(self.config.get("modo_oscuro", False)))
         aplicar_tema(self)
         recargar_tabla(self)
@@ -449,6 +454,13 @@ class VideoAuditorApp:
         self.tree.focus(destino)
         self.tree.see(destino)
         return "break"
+
+    def comparar_pistas_seleccionado(self):
+        sel = self.tree.selection()
+        if not sel: return
+        ruta = self.rutas_reales_tree.get(sel[0])
+        if ruta and os.path.exists(ruta):
+            lanzar_comparar_eliminar_pistas_hilo(self, ruta)
 
 if __name__ == "__main__":
     root = TkinterDnD.Tk() if HAS_DND else tk.Tk()

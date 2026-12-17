@@ -1,4 +1,5 @@
-﻿import json
+﻿import time
+import json
 import os
 import subprocess
 import threading
@@ -88,6 +89,8 @@ def lanzar_recorte_hilo(app, rutas):
                 if not durs_a or dur_vid <= 0:
                     continue
                 fin_audio, min_audio = max(durs_a), min(durs_a)
+                if 10 < dur_pista_v < (fin_audio - 10) and abs(dur_pista_v - min_audio) <= 12:
+                    fin_audio = min_audio
                 def _preguntar_corte(titulo, texto):
                     resp = [False]
                     ev = threading.Event()
@@ -174,7 +177,11 @@ def lanzar_recorte_hilo(app, rutas):
 
                 if not exito_corte:
                     if os.path.exists(temp_out):
-                        os.remove(temp_out)
+                        try:
+                            time.sleep(0.4)
+                            os.remove(temp_out)
+                        except Exception:
+                            pass
                     fallidos_profunda.append(ruta_video)
         finally:
             ocultar_overlay(app)
@@ -295,12 +302,18 @@ def lanzar_reparacion_profunda_hilo(app, rutas):
                     fps = "24000/1001"
 
                 durs_a = [obtener_duracion_stream(a) for a in audios if obtener_duracion_stream(a) > 0]
-                dur_obj = max(durs_a) if durs_a else float(datos.get("format", {}).get("duration", 0))
+                dur_v_st = obtener_duracion_stream(videos[0])
+                if dur_v_st > 10:
+                    dur_obj = dur_v_st
+                elif durs_a:
+                    dur_obj = min(durs_a)
+                else:
+                    dur_obj = float(datos.get("format", {}).get("duration", 0))
 
                 ext_raw = ".hevc" if v_codec in ("hevc", "h265") else ".h264"
                 pid = os.getpid()
                 raw_v = os.path.join(temp_dir, f"rep_raw_{pid}{ext_raw}")
-                tmp_mp4 = os.path.join(temp_dir, f"rep_tmp_{pid}.mp4")
+                tmp_mp4 = os.path.join(temp_dir, f"rep_tmp_{pid}.mkv")
                 tmp_out = os.path.join(os.path.dirname(ruta_video), f"TEMP_REPARADO_{os.path.splitext(nombre)[0]}.mkv")
 
                 for p_clean in (raw_v, tmp_mp4, tmp_out):
@@ -313,9 +326,11 @@ def lanzar_reparacion_profunda_hilo(app, rutas):
                 if r1.returncode != 0 or not os.path.exists(raw_v):
                     continue
 
-                # 2. Reconstruir timestamps limpios via MP4 + audios
+                # 2. Reconstruir timestamps limpios desde cero con setts y unir audios recortados en MKV
                 actualizar_overlay(app, f"[2/3] Reconstruyendo marcas de tiempo y audio de {nombre}...")
-                r2 = subprocess.run(["ffmpeg", "-y", "-v", "error", "-r", fps, "-i", raw_v, "-i", ruta_video, "-map", "0:v:0", "-map", "1:a?", "-c", "copy", tmp_mp4], capture_output=True, text=True, timeout=180, creationflags=subprocess_flags())
+                bsf_ts = f"setts=pts=N/({fps})/TB:dts=N/({fps})/TB"
+                cmd_r2 = ["ffmpeg", "-y", "-v", "error", "-fflags", "+genpts", "-r", fps, "-i", raw_v, "-i", ruta_video, "-map", "0:v:0", "-map", "1:a?", "-map_metadata", "-1", "-c", "copy", "-bsf:v", bsf_ts] + (["-t", f"{dur_obj:.2f}"] if dur_obj > 10 else ["-shortest"]) + [tmp_mp4]
+                r2 = subprocess.run(cmd_r2, capture_output=True, text=True, timeout=180, creationflags=subprocess_flags())
                 if os.path.exists(raw_v):
                     os.remove(raw_v)
                 if r2.returncode != 0 or not os.path.exists(tmp_mp4):
@@ -393,3 +408,79 @@ def lanzar_reparacion_profunda_hilo(app, rutas):
         if reparados > 0:
             app.root.after(0, lambda: messagebox.showinfo("Videos Reconstruidos", f"Se reconstruyeron {reparados} archivo(s) con sus marcas de tiempo y subtitulos saneados.\n\nPulsa 'Reanalizar Selec.' para verificarlos."))
     threading.Thread(target=_run, daemon=True).start()
+def lanzar_comparar_eliminar_pistas_hilo(app, ruta_video):
+    from config_db import fmt_hms
+    from motor_ffmpeg import analizar_pistas_duplicadas_vocal
+    nombre = os.path.basename(ruta_video)
+    n_muestras = int(app.config.get("muestras_vocales", 5) or 5)
+    mostrar_overlay(app, "Analizando similitud vocal de pistas", f"Extrayendo {n_muestras} muestras vocales (300-3400 Hz) en {nombre}...")
+
+    def _run():
+        try:
+            res = analizar_pistas_duplicadas_vocal(ruta_video, n_muestras)
+            ocultar_overlay(app)
+            pistas = res.get("pistas", [])
+            comps = res.get("comparativas", [])
+            cands = res.get("candidatas_borrar", [])
+
+            if len(pistas) < 2:
+                app.root.after(0, lambda: messagebox.showinfo("Audio único", "Este archivo tiene menos de 2 pistas de audio."))
+                return
+
+            lineas = [f"Archivo: {nombre}", f"Muestras vocales analizadas: {n_muestras} tramos por pista\n", "=== PISTAS DETECTADAS ==="]
+            for p in pistas:
+                tit = f" ({p['title']})" if p["title"] else ""
+                lineas.append(f"  Audio #{p['idx']+1} [0:a:{p['idx']}]: {p['codec']} {p['ch']}ch | Idioma: {p['lang']}{tit} | Duración real: {fmt_hms(p['dur'])}")
+
+            lineas.append("\n=== SIMILITUD VOCAL (300 Hz - 3400 Hz) ===")
+            for i, j, sim in comps:
+                etq = "🔴 COPIA IDÉNTICA" if sim >= 92.0 else ("🟡 MISMO IDIOMA" if sim >= 80.0 else "🟢 DISTINTO IDIOMA")
+                lineas.append(f"  Audio #{i+1} vs Audio #{j+1}: {sim:5.1f}% -> {etq}")
+
+            informe = "\n".join(lineas)
+
+            if cands:
+                idx_mala, idx_buena, sim_c = cands[0]
+                def _preguntar_borrar():
+                    msg = (
+                        f"{informe}\n\n"
+                        f"💡 RECOMENDACIÓN AUTOMÁTICA:\n"
+                        f"La pista Audio #{idx_mala+1} ({pistas[idx_mala]['lang']}, {fmt_hms(pistas[idx_mala]['dur'])}) es una copia duplicada ({sim_c:.1f}%) de Audio #{idx_buena+1} ({pistas[idx_buena]['lang']}, {fmt_hms(pistas[idx_buena]['dur'])}).\n\n"
+                        f"¿Quieres ELIMINAR la pista duplicada incompleta (Audio #{idx_mala+1}) ahora mismo sin recodificar?"
+                    )
+                    if messagebox.askyesno("Pista Duplicada Rota Detectada", msg):
+                        _ejecutar_borrado_pista(app, ruta_video, idx_mala)
+                app.root.after(0, _preguntar_borrar)
+            else:
+                app.root.after(0, lambda: messagebox.showinfo("Análisis Vocal de Pistas", informe))
+        except Exception as ex:
+            ocultar_overlay(app)
+            app.root.after(0, lambda e=str(ex): messagebox.showerror("Error en análisis vocal", str(e)))
+
+    threading.Thread(target=_run, daemon=True).start()
+
+def _ejecutar_borrado_pista(app, ruta_video, idx_a_borrar):
+    nombre = os.path.basename(ruta_video)
+    mostrar_overlay(app, "Eliminando pista duplicada", f"Eliminando Audio #{idx_a_borrar+1} de {nombre} (-c copy)...")
+    def _worker():
+        temp_out = os.path.join(os.path.dirname(ruta_video), f"TEMP_DELA_{nombre}")
+        cmd = ["ffmpeg", "-y", "-v", "error", "-i", ruta_video, "-map", "0", "-map", f"-0:a:{idx_a_borrar}", "-c", "copy", temp_out]
+        res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, creationflags=subprocess_flags())
+        ocultar_overlay(app)
+        if res.returncode == 0 and os.path.exists(temp_out) and os.path.getsize(temp_out) > 1024:
+            try:
+                os.replace(temp_out, ruta_video)
+                app.root.after(0, lambda: messagebox.showinfo("Pista Eliminada", f"Se ha eliminado correctamente la pista duplicada Audio #{idx_a_borrar+1}.\n\nSe reanalizará el archivo ahora."))
+                lanzar_reanalisis_hilo(app, [(k, v) for k, v in app.rutas_reales_tree.items() if v == ruta_video])
+            except Exception as ex:
+                app.root.after(0, lambda e=str(ex): messagebox.showerror("Error al reemplazar archivo", str(e)))
+        else:
+            if os.path.exists(temp_out):
+                try:
+                    time.sleep(0.4)
+                    os.remove(temp_out)
+                except Exception:
+                    pass
+            err_t = (res.stderr or "Error desconocido")[:300]
+            app.root.after(0, lambda: messagebox.showerror("Error FFmpeg", f"No se pudo eliminar la pista:\n{err_t}"))
+    threading.Thread(target=_worker, daemon=True).start()
