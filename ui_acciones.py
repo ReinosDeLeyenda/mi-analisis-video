@@ -365,7 +365,15 @@ def _validar_y_reemplazar_con_bak(ruta_original, ruta_temp, dur_esperada=0.0):
             ruta_bak = f"{ruta_original}.{int(time.time())}.bak"
 
     os.rename(ruta_original, ruta_bak)
-    destino = os.path.splitext(ruta_original)[0] + ".mkv" if ruta_temp.lower().endswith(".mkv") else ruta_original
+    base_no_ext = os.path.splitext(ruta_original)[0]
+    destino = base_no_ext + ".mkv" if ruta_temp.lower().endswith(".mkv") else ruta_original
+    if os.path.exists(destino):
+        candidato = f"{base_no_ext}_reparado.mkv"
+        contador = 1
+        while os.path.exists(candidato):
+            candidato = f"{base_no_ext}_reparado_{contador}.mkv"
+            contador += 1
+        destino = candidato
     os.rename(ruta_temp, destino)
     return True, destino
 
