@@ -32,10 +32,17 @@ from ventanas_ui import abrir_ventana_ondas
 def lanzar_ondas_hilo(app, videos):
     mostrar_overlay(app, "Generando grafica de ondas", f"Analizando {len(videos)} archivo(s)...")
     def _run():
-        ignorar = bool(app.var_ignorar_micro.get())
-        res_ondas, ancho = preparar_datos_ondas(videos, ignorar, cb_progreso=lambda t: actualizar_overlay(app, t))
-        ocultar_overlay(app)
-        app.root.after(0, lambda: abrir_ventana_ondas(app, res_ondas, ancho))
+        try:
+            ignorar = bool(app.var_ignorar_micro.get())
+            res_ondas, ancho = preparar_datos_ondas(videos, ignorar, cb_progreso=lambda t: actualizar_overlay(app, t))
+            ocultar_overlay(app)
+            app.root.after(0, lambda: abrir_ventana_ondas(app, res_ondas, ancho))
+        except subprocess.TimeoutExpired:
+            ocultar_overlay(app)
+            app.root.after(0, lambda: messagebox.showerror("Tiempo de espera agotado", "FFmpeg tardó demasiado generando la gráfica de ondas (TimeoutExpired)."))
+        except Exception as ex_o:
+            ocultar_overlay(app)
+            app.root.after(0, lambda e=str(ex_o): messagebox.showerror("Error generando ondas", f"No se pudo generar la gráfica:\n{e}"))
     threading.Thread(target=_run, daemon=True).start()
 # === FIN ACCIÓN ===
 

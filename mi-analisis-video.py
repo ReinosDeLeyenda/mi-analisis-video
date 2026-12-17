@@ -284,40 +284,6 @@ class VideoAuditorApp:
         ignorados_tot = sum(1 for v in prev.values() if v[1] == "IGNORADO")
         analizados_base = len(prev)
 
-        cola_profunda = queue.Queue()
-        escaner_activo = [True]
-
-        def _hilo_profundizador_10pct():
-            while escaner_activo[0] and not self.stop_event.is_set():
-                try:
-                    ruta_err, tam_err = cola_profunda.get(timeout=0.5)
-                except queue.Empty:
-                    continue
-                if self.stop_event.is_set():
-                    break
-                try:
-                    res_p = analizar_video_individual(ruta_err, tam_err, 10, seg, hw, ign, self.stop_event)
-                    if res_p and res_p[2] != "OK":
-                        r_p, t_p, est_p, det_p = res_p
-                        self.db.guardar_resultado(r_p, t_p, est_p, det_p)
-                        def _upd_fila(rv=r_p, tv=t_p, ev=est_p, dv=det_p):
-                            for iid, ruta_guardada in list(self.rutas_reales_tree.items()):
-                                if ruta_guardada == rv and self.tree.exists(iid):
-                                    self.tree.item(
-                                        iid,
-                                        values=(formatear_estado_visual(ev, dv), formatear_tamano(tv), formatear_duracion_columna(dv), censurar_ruta(rv), dv),
-                                        tags=(clasificar_severidad(ev, dv),)
-                                    )
-                                    break
-                        self.safe_after(0, _upd_fila)
-                except Exception:
-                    pass
-                finally:
-                    escaner_activo[0] = False
-                    cola_profunda.task_done()
-
-        if pct == -1:
-            threading.Thread(target=_hilo_profundizador_10pct, daemon=True).start()
 
         comp, err = 0, 0
         ex = concurrent.futures.ThreadPoolExecutor(max_workers=int(self.var_hilos.get()))

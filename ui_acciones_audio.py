@@ -163,13 +163,19 @@ def _ejecutar_borrado_pista(app, ruta_video, idx_a_borrar):
     nombre = os.path.basename(ruta_video)
     mostrar_overlay(app, "Eliminando pista duplicada", f"Eliminando Audio #{idx_a_borrar+1} de {nombre} (-c copy)...")
     def _worker():
+        dur_orig = 0.0
+        try:
+            rp_d = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", ruta_video], capture_output=True, text=True, timeout=15, creationflags=subprocess_flags())
+            dur_orig = float((rp_d.stdout or "0").strip())
+        except Exception:
+            pass
         temp_out = os.path.join(os.path.dirname(ruta_video), f"TEMP_DELA_{nombre}")
         cmd = ["ffmpeg", "-y", "-v", "error", "-i", ruta_video, "-map", "0", "-map", f"-0:a:{idx_a_borrar}", "-c", "copy", temp_out]
         res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, creationflags=subprocess_flags())
         ocultar_overlay(app)
         if res.returncode == 0 and os.path.exists(temp_out):
             try:
-                ok_b, info_b = _validar_y_reemplazar_con_bak(ruta_video, temp_out, 0.0)
+                ok_b, info_b = _validar_y_reemplazar_con_bak(ruta_video, temp_out, dur_orig)
                 if ok_b:
                     app.root.after(0, lambda: messagebox.showinfo("Pista Eliminada", f"Se ha eliminado correctamente la pista duplicada Audio #{idx_a_borrar+1} (original guardado como .bak).\n\nSe reanalizará el archivo ahora."))
                     lanzar_reanalisis_hilo(app, [(k, v) for k, v in app.rutas_reales_tree.items() if v == ruta_video])
