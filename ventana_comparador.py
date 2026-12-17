@@ -1,3 +1,4 @@
+from ventana_trasplante import abrir_dialogo_trasplante_completo
 from utilidades_reparacion import _validar_y_reemplazar_con_bak
 import json
 import os
@@ -331,4 +332,5 @@ def _mostrar_ventana_comparacion(app, d1, d2, onda1=None, onda2=None, res_voces=
                     command=lambda r_o=d2["ruta"], ia_o=i2, r_d=d1["ruta"], ia_d=i1, lg=etq_lang: _ejecutar_trasplante_audio(app, r_o, ia_o, r_d, ia_d, f"Audio [{lg}]")
                 ).pack(side=tk.LEFT, padx=(0, 6))
 
+    ttk.Button(btn_bar, text="🧬 Trasplantar pistas / montar MKV...", command=lambda: abrir_dialogo_trasplante_completo(app, d1, d2)).pack(side=tk.LEFT, padx=(0, 6))
     ttk.Button(btn_bar, text="Cerrar", command=win.destroy).pack(side=tk.RIGHT)
