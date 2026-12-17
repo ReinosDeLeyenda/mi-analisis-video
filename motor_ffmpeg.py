@@ -209,9 +209,12 @@ def analizar_video_individual(ruta_video, tamano, paso_pct, seg_muestra, hwaccel
 
     if duracion <= 0 or not tiene_audio or not tiene_video:
         cmd_test = ["ffmpeg", "-v", "error", "-i", ruta_video, "-t", "2", "-f", "null", "-"]
-        res_test = subprocess.run(cmd_test, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, creationflags=subprocess_flags())
-        if res_test.returncode == 0:
-            return ruta_video, tamano, "OK", "Índice reconstruible (reproducible)"
+        try:
+            res_test = subprocess.run(cmd_test, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, creationflags=subprocess_flags())
+            if res_test.returncode == 0:
+                return ruta_video, tamano, "OK", "Índice reconstruible (reproducible)"
+        except subprocess.TimeoutExpired:
+            return ruta_video, tamano, "TIMEOUT_ESCANEO", "Timeout comprobando cabecera/índice inválido"
 
     problemas = []
     for idx_s, s in enumerate(streams):

@@ -23,6 +23,7 @@ from ventanas_ui import abrir_ventana_diagnostico
 class VideoAuditorApp:
     def __init__(self, root):
         self.root = root
+        self.root.protocol("WM_DELETE_WINDOW", self.al_cerrar_ventana)
         self.root.title("Auditor de Videos Corruptos (GPU + Multihilo)")
         self.root.geometry("1040x680")
         self.db = GestorPersistencia()
@@ -249,10 +250,22 @@ class VideoAuditorApp:
     def _hilo_escaneo(self):
         prev = self.db.obtener_analizados()
         pend, salt = [], 0
+        c_ign_walk = [os.path.normcase(os.path.normpath(x)) for x in self.config.get("carpetas_ignoradas", list())]
         for rb in self.rutas:
+            rb_nc = os.path.normcase(os.path.normpath(rb))
+            if any(rb_nc == ig or rb_nc.startswith(ig + os.sep) for ig in c_ign_walk):
+                continue
             for rd, dirs, files in os.walk(rb):
                 if self.stop_event.is_set(): break
-                dirs[:] = [d for d in dirs if not d.startswith("$") and d not in ("System Volume Information", "Windows")]
+                dirs[:] = [
+                    d for d in dirs
+                    if not d.startswith("$") and d not in ("System Volume Information", "Windows")
+                    and not any(
+                        os.path.normcase(os.path.normpath(os.path.join(rd, d))) == ig
+                        or os.path.normcase(os.path.normpath(os.path.join(rd, d))).startswith(ig + os.sep)
+                        for ig in c_ign_walk
+                    )
+                ]
                 for f in files:
                     if Path(f).suffix.lower() in EXTENSIONES:
                         fp = os.path.normpath(os.path.join(rd, f))
@@ -313,7 +326,15 @@ class VideoAuditorApp:
                 if self.stop_event.is_set():
                     ex.shutdown(wait=False, cancel_futures=True)
                     break
-                res = fut.result()
+                ruta_fut = futs[fut]
+                try:
+                    res = fut.result()
+                except subprocess.TimeoutExpired:
+                    tam_f = os.path.getsize(ruta_fut) if os.path.exists(ruta_fut) else -1
+                    res = (ruta_fut, tam_f, "TIMEOUT_ESCANEO", "Tiempo de espera agotado (TimeoutExpired) al analizar")
+                except Exception as ex_fut:
+                    tam_f = os.path.getsize(ruta_fut) if os.path.exists(ruta_fut) else -1
+                    res = (ruta_fut, tam_f, "ERROR_LECTURA", f"Error inesperado: {str(ex_fut)[:200]}")
                 if not res: continue
                 r_res, t_res, est, det = res
                 if r_res in prev:
@@ -334,7 +355,7 @@ class VideoAuditorApp:
             escaner_activo[0] = False
             ex.shutdown(wait=False, cancel_futures=True)
         msg_fin = "Escaneo pausado." if self.stop_event.is_set() else "Escaneo finalizado."
-        self.safe_after(0, lambda m=msg_fin: (self.btn_iniciar.config(state=tk.NORMAL), self.btn_detener.config(state=tk.DISABLED), self.var_estado.set(m)))
+        self.root.after(0, lambda m=msg_fin: (self.btn_iniciar.config(state=tk.NORMAL), self.btn_detener.config(state=tk.DISABLED), self.var_estado.set(m)))
 
     def actualizar_estado_ui(self, txt): self.safe_after(0, lambda: self.var_estado.set(txt))
     def mostrar_menu_contextual(self, ev):
