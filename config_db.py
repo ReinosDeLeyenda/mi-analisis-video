@@ -251,7 +251,8 @@ def clasificar_severidad(estado, detalle):
         "todas las pistas acaban antes",
         "contenedor estirado por subtítulos",
         "contenedor más largo que vídeo y audio",
-        "sin fotogramas reales"
+        "sin fotogramas reales",
+        "negro + inicio de otro programa"
     )):
         return "recortable"
 
