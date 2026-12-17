@@ -46,3 +46,8 @@ dist/
 
 #otros
 progreso_auditor.db
+progreso_auditor.db
+progreso_auditor.db-*
+config_auditor.json
+*.bak
+
