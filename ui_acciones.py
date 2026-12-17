@@ -10,6 +10,8 @@ from motor_ffmpeg import analizar_video_individual, obtener_duracion_stream, pre
 from ui_overlay import actualizar_overlay, mostrar_overlay, ocultar_overlay
 from ventanas_ui import abrir_ventana_ondas
 
+
+# === INICIO ACCIÓN: lanzar_ondas_hilo ===
 def lanzar_ondas_hilo(app, videos):
     mostrar_overlay(app, "Generando grafica de ondas", f"Analizando {len(videos)} archivo(s)...")
     def _run():
@@ -18,7 +20,11 @@ def lanzar_ondas_hilo(app, videos):
         ocultar_overlay(app)
         app.root.after(0, lambda: abrir_ventana_ondas(app, res_ondas, ancho))
     threading.Thread(target=_run, daemon=True).start()
+# === FIN ACCIÓN ===
 
+
+
+# === INICIO ACCIÓN: lanzar_reanalisis_hilo ===
 def lanzar_reanalisis_hilo(app, items):
     mostrar_overlay(app, "Reanalizando seleccionados", f"Procesando {len(items)} archivo(s)...")
     def _run():
@@ -48,6 +54,8 @@ def lanzar_reanalisis_hilo(app, items):
         ocultar_overlay(app)
         app.actualizar_estado_ui(f"Reanalisis completado: {rep}/{len(items)} reparados.")
     threading.Thread(target=_run, daemon=True).start()
+# === FIN ACCIÓN ===
+
 
 def verificar_negro_desde(ruta_video, seg_corte, dur_total):
     tramo = dur_total - seg_corte
@@ -70,6 +78,8 @@ def verificar_negro_desde(ruta_video, seg_corte, dur_total):
     if validos > 0 and negros == validos:
         return True, f"\n\n✅ A partir de {m_c}:{s_c:02d} todo está en negro."
     return False, f"\n\n🛑 ¡PELIGRO! Después de {m_c}:{s_c:02d} HAY IMAGEN ACTIVA (no está en negro).\nSi recortas perderás contenido del episodio (usa 'Pegar audio' si tienes otra pista completa)."
+
+# === INICIO ACCIÓN: lanzar_recorte_hilo ===
 def lanzar_recorte_hilo(app, rutas):
     mostrar_overlay(app, "Recortando video sobrante", f"Analizando {len(rutas)} archivo(s)...")
     def _run():
@@ -132,8 +142,7 @@ def lanzar_recorte_hilo(app, rutas):
                         mc, sc = divmod(int(min_audio), 60)
                         mv, sv = divmod(int(dur_vid), 60)
                         if es_negro:
-                            if not ya_confirmado_este:
-                                if len(rutas) == 1 or confirmar_lote[0] is None:
+                            if len(rutas) == 1 or confirmar_lote[0] is None:
                                 resp_ok = _preguntar_corte(
                                     "Pista completa / Fin de vídeo detectado",
                                     f"En '{nombre}', una pista dura {mv}:{sv:02d} y la otra {mc}:{sc:02d}. ¿Recortar a {mc}:{sc:02d}?{msg_vis}" +
@@ -166,17 +175,17 @@ def lanzar_recorte_hilo(app, rutas):
                 mv_r, sv_r = divmod(int(dur_vid), 60)
                 if not ya_confirmado_este:
                     if len(rutas) == 1 or confirmar_lote[0] is None:
-                    ok_corte_usr = _preguntar_corte(
-                        "Confirmar recorte de vídeo",
-                        f"¿Recortar '{nombre}' de {mv_r}:{sv_r:02d} a {mc_r}:{sc_r:02d}?\n\nSe conservarán idiomas, subtítulos y fuentes, y el original se guardará como .bak."
-                    )
-                    if len(rutas) > 1:
-                        confirmar_lote[0] = ok_corte_usr
-                else:
-                    ok_corte_usr = confirmar_lote[0]
-                if not ok_corte_usr:
-                    omitidos_motivos.append(f"{nombre}: cancelado por el usuario")
-                    continue
+                        ok_corte_usr = _preguntar_corte(
+                            "Confirmar recorte de vídeo",
+                            f"¿Recortar '{nombre}' de {mv_r}:{sv_r:02d} a {mc_r}:{sc_r:02d}?\n\nSe conservarán idiomas, subtítulos y fuentes, y el original se guardará como .bak."
+                        )
+                        if len(rutas) > 1:
+                            confirmar_lote[0] = ok_corte_usr
+                    else:
+                        ok_corte_usr = confirmar_lote[0]
+                    if not ok_corte_usr:
+                        omitidos_motivos.append(f"{nombre}: cancelado por el usuario")
+                        continue
 
                 temp_out = os.path.join(os.path.dirname(ruta_video), f"TEMP_REC_{nombre}")
                 actualizar_overlay(app, f"Recortando {nombre}...")
@@ -262,7 +271,11 @@ def lanzar_recorte_hilo(app, rutas):
                     lanzar_reparacion_profunda_hilo(app, fallidos_profunda)
             app.root.after(0, _sugerir)
     threading.Thread(target=_run, daemon=True).start()
+# === FIN ACCIÓN ===
 
+
+
+# === INICIO ACCIÓN: lanzar_pegar_audio_hilo ===
 def lanzar_pegar_audio_hilo(app, ruta_video):
     mostrar_overlay(app, "Pegando pista de audio", f"Analizando pistas en {os.path.basename(ruta_video)}...")
     def _run():
@@ -334,6 +347,8 @@ def lanzar_pegar_audio_hilo(app, ruta_video):
             ocultar_overlay(app)
             app.root.after(0, lambda e=str(ex): messagebox.showerror("Error", e))
     threading.Thread(target=_run, daemon=True).start()
+# === FIN ACCIÓN ===
+
 
 def _validar_y_reemplazar_con_bak(ruta_original, ruta_temp, dur_esperada=0.0):
     if not os.path.exists(ruta_temp) or os.path.getsize(ruta_temp) < 10240:
@@ -381,6 +396,8 @@ def _validar_y_reemplazar_con_bak(ruta_original, ruta_temp, dur_esperada=0.0):
     os.rename(ruta_temp, destino)
     return True, destino
 
+
+# === INICIO ACCIÓN: lanzar_reparacion_profunda_hilo ===
 def lanzar_reparacion_profunda_hilo(app, rutas):
     if not rutas:
         return
@@ -512,6 +529,10 @@ def lanzar_reparacion_profunda_hilo(app, rutas):
                 resumen += "\n\n❌ No se pudieron reconstruir:\n" + "\n".join(f"  • {x}" for x in fallos_rep[:10])
             app.root.after(0, lambda m=resumen: messagebox.showinfo("Resultado de Reparación Profunda", m))
     threading.Thread(target=_run, daemon=True).start()
+# === FIN ACCIÓN ===
+
+
+# === INICIO ACCIÓN: lanzar_comparar_eliminar_pistas_hilo ===
 def lanzar_comparar_eliminar_pistas_hilo(app, ruta_video):
     from config_db import fmt_hms
     from motor_ffmpeg import analizar_pistas_duplicadas_vocal
@@ -562,6 +583,8 @@ def lanzar_comparar_eliminar_pistas_hilo(app, ruta_video):
             app.root.after(0, lambda e=str(ex): messagebox.showerror("Error en análisis vocal", str(e)))
 
     threading.Thread(target=_run, daemon=True).start()
+# === FIN ACCIÓN ===
+
 
 def _ejecutar_borrado_pista(app, ruta_video, idx_a_borrar):
     nombre = os.path.basename(ruta_video)
