@@ -80,7 +80,7 @@ def ignorar_directorio_seleccionado(app):
             if d not in actuales:
                 actuales.append(d)
         app.config["carpetas_ignoradas"] = actuales
-        app.guardar_configuracion_actual()
+        app.guardar_config_actual()
         app.var_auto_update.set(bool(app.config.get("auto_update", True)))
         app.var_muestras_vocales.set(int(app.config.get("muestras_vocales", 5) or 5))
         app.var_modo_oscuro.set(bool(app.config.get("modo_oscuro", False)))

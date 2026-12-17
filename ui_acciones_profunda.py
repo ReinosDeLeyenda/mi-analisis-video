@@ -142,7 +142,7 @@ def lanzar_reparacion_profunda_hilo(app, rutas):
                         fallos_rep.append(f"{nombre}: error recortando duración final tras mkvmerge")
                         continue
                 else:
-                    os.replace(tmp_mkv, tmp_out)
+                    shutil.move(tmp_mkv, tmp_out)
 
                 ok_val, info_val = _validar_y_reemplazar_con_bak(ruta_video, tmp_out, dur_obj)
                 if ok_val:
