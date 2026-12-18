@@ -121,13 +121,28 @@ def lanzar_reparacion_profunda_hilo(app, rutas):
                     fallos_rep.append(f"{nombre}: fallo extrayendo flujo {v_codec}")
                     continue
 
-                # 2. Reconstruir marcas de tiempo limpias (B-frames seguros) con mkvmerge sin --split
-                actualizar_overlay(app, f"[2/3] Reconstruyendo marcas de tiempo con mkvmerge ({fps}p) {nombre}...")
-                cmd_mkv = [ruta_mkvmerge, "-o", tmp_mkv, "--default-duration", f"0:{fps}p", raw_v, "-D", ruta_video]
-                r_mkv = subprocess.run(cmd_mkv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240, creationflags=subprocess_flags())
-                if os.path.exists(raw_v):
-                    try: os.remove(raw_v)
+                # 2. Extraer audios, subtítulos y fuentes con FFmpeg (-err_detect ignore_err) para saltar cabeceras EBML rotas y unir con mkvmerge
+                tmp_aud_subs = os.path.join(temp_dir, f"rep_as_{pid}.mkv")
+                if os.path.exists(tmp_aud_subs):
+                    try: os.remove(tmp_aud_subs)
                     except Exception: pass
+
+                actualizar_overlay(app, f"[2/3] Rescatando audios/subtítulos y reconstruyendo con mkvmerge ({fps}p) {nombre}...")
+                r_as = subprocess.run(
+                    ["ffmpeg", "-y", "-v", "error", "-err_detect", "ignore_err", "-i", ruta_video, "-vn", "-map", "0:a?", "-map", "0:s?", "-map", "0:t?", "-map_metadata", "0", "-map_chapters", "0", "-c", "copy", tmp_aud_subs],
+                    capture_output=True, text=True, timeout=180, creationflags=subprocess_flags()
+                )
+
+                if r_as.returncode == 0 and os.path.exists(tmp_aud_subs):
+                    cmd_mkv = [ruta_mkvmerge, "-o", tmp_mkv, "--default-duration", f"0:{fps}p", raw_v, tmp_aud_subs]
+                else:
+                    cmd_mkv = [ruta_mkvmerge, "-o", tmp_mkv, "--default-duration", f"0:{fps}p", raw_v, "-D", ruta_video]
+
+                r_mkv = subprocess.run(cmd_mkv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240, creationflags=subprocess_flags())
+                for p_tmp in (raw_v, tmp_aud_subs):
+                    if os.path.exists(p_tmp):
+                        try: os.remove(p_tmp)
+                        except Exception: pass
 
                 if r_mkv.returncode not in (0, 1) or not os.path.exists(tmp_mkv):
                     err_m = (r_mkv.stdout or r_mkv.stderr or "Error mkvmerge")[:200]
