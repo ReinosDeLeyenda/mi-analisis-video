@@ -231,6 +231,47 @@ def lanzar_remux_hilo(app, rutas):
         messagebox.showwarning("Archivo no disponible", "Ninguno de los archivos seleccionados existe actualmente en el disco.")
         return
 
+    # Filtrar archivos que solo tienen pista de audio incompleta (el remux no añade audio faltante)
+    analizados_db = app.db.obtener_analizados()
+    rutas_aptas = []
+    omitidos_no_aplica = []
+    for r_chk in rutas:
+        reg = analizados_db.get(os.path.normpath(r_chk))
+        det_l = (reg[2] if reg else "").lower()
+        est_u = (reg[1] if reg else "").upper()
+        solo_audio_corto = (
+            ("incompleto" in det_l or "sin pista de audio" in det_l)
+            and not any(k in det_l for k in ("ebml", "master element", "exceeds", "invalid", "error", "corrupt", "chapter track", "nal unit", "time_scale"))
+            and est_u not in ("TIMEOUT_ESCANEO", "ERROR_LECTURA")
+        )
+        if solo_audio_corto:
+            omitidos_no_aplica.append(os.path.basename(r_chk))
+        else:
+            rutas_aptas.append(r_chk)
+
+    if omitidos_no_aplica:
+        ej_om = "\n".join(f"  • {x}" for x in omitidos_no_aplica[:10])
+        if len(omitidos_no_aplica) > 10:
+            ej_om += f"\n  ... y {len(omitidos_no_aplica) - 10} más."
+        if not rutas_aptas:
+            messagebox.showinfo(
+                "No requiere remux de contenedor",
+                f"Los {len(omitidos_no_aplica)} archivo(s) seleccionado(s) solo tienen pistas de audio más cortas que el vídeo, pero su contenedor está sano:\n\n"
+                f"{ej_om}\n\n"
+                "El remux no añade audio faltante. Usa en su lugar:\n"
+                "• 'Pegar audio' (si tiene otra pista completa)\n"
+                "• 'Recortar video sobrante' (si el exceso es negro/créditos)\n"
+                "• 'Comparar / Trasplantar pistas' (si tienes otra copia completa)"
+            )
+            return
+        else:
+            messagebox.showinfo(
+                "Archivos omitidos (no requieren remux)",
+                f"Se omitirán {len(omitidos_no_aplica)} archivo(s) que solo tienen audio incompleto (contenedor sano):\n\n{ej_om}"
+            )
+
+    rutas = rutas_aptas
+
     if not messagebox.askyesno(
         "Confirmar Remux Limpio (-c copy)",
         f"Se va a reempaquetar el contenedor de {len(rutas)} archivo(s) sin recodificar (-c copy), eliminando referencias rotas de capítulos QuickTime/MP4:\n\n"
