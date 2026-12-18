@@ -1,3 +1,4 @@
+from ui_overlay import recargar_tabla
 from ventana_comparador import abrir_comparador_dos_videos
 import os
 import tkinter as tk
@@ -130,6 +131,53 @@ def construir_ventana_principal(app):
 
         f_tab = ttk.LabelFrame(main, text="Archivos con problemas (Doble clic: abrir | Clic derecho: opciones)", padding="5")
         f_tab.pack(fill=tk.BOTH, expand=True)
+
+        f_busq = ttk.Frame(f_tab)
+        f_busq.pack(fill=tk.X, pady=(0, 5))
+
+        app.var_busqueda_txt = tk.StringVar(value="")
+        app.var_filtro_dano = tk.StringVar(value="Todos")
+        app.var_conteo_busq = tk.StringVar(value="")
+
+        ttk.Label(f_busq, text="🔍 Buscar:").pack(side=tk.LEFT, padx=(0, 4))
+        ent_busq = ttk.Entry(f_busq, textvariable=app.var_busqueda_txt, width=34)
+        ent_busq.pack(side=tk.LEFT, padx=(0, 10))
+
+        ttk.Label(f_busq, text="Tipo de daño:").pack(side=tk.LEFT, padx=(0, 4))
+        cb_dano = ttk.Combobox(
+            f_busq,
+            textvariable=app.var_filtro_dano,
+            width=24,
+            state="readonly",
+            values=(
+                "Todos",
+                "Audio incompleto",
+                "Post-audio / Créditos",
+                "Error EBML / Cabecera",
+                "Error de audio / códec",
+                "Error de vídeo / frames",
+                "Timeout / Lectura",
+            ),
+        )
+        cb_dano.pack(side=tk.LEFT, padx=(0, 6))
+
+        def _limpiar_busq():
+            app.var_busqueda_txt.set("")
+            app.var_filtro_dano.set("Todos")
+
+        ttk.Button(f_busq, text="✖ Limpiar", command=_limpiar_busq, width=9).pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Label(f_busq, textvariable=app.var_conteo_busq, font=("Segoe UI", 8, "bold"), foreground="#1f77b4").pack(side=tk.RIGHT)
+
+        _timer_busq = [None]
+        def _al_cambiar_busq(*args):
+            if _timer_busq[0] is not None:
+                try: app.root.after_cancel(_timer_busq[0])
+                except Exception: pass
+            _timer_busq[0] = app.root.after(140, lambda: recargar_tabla(app))
+
+        app.var_busqueda_txt.trace_add("write", _al_cambiar_busq)
+        app.var_filtro_dano.trace_add("write", _al_cambiar_busq)
+
         app.tree = ttk.Treeview(f_tab, columns=("estado", "tamano", "duracion", "ruta", "detalle"), show="headings")
         for col, txt, w in (("estado", "Estado", 115), ("tamano", "Tamaño", 85), ("duracion", "Duración (V / A / %)", 165), ("ruta", "Ruta del Archivo", 370), ("detalle", "Detalle del Fallo", 340)):
             app.tree.heading(col, text=txt, command=lambda c=col: app.ordenar_columna(c, False))

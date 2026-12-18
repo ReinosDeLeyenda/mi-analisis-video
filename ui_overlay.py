@@ -43,15 +43,39 @@ def ocultar_overlay(app):
     try: app.root.after(0, _hide)
     except RuntimeError: pass
 
+def _coincide_tipo_dano(tipo_sel, estado, detalle):
+    if not tipo_sel or tipo_sel == "Todos":
+        return True
+    det_l = (detalle or "").lower()
+    est_l = (estado or "").upper()
+    if tipo_sel == "Audio incompleto":
+        return "incompleto" in det_l or "sin pista de audio" in det_l
+    if tipo_sel == "Post-audio / Créditos":
+        return "post-audio" in det_l or "créditos" in det_l or "negro" in det_l
+    if tipo_sel == "Error EBML / Cabecera":
+        return "ebml" in det_l or "master element" in det_l or "cabecera" in det_l or "chapter track" in det_l
+    if tipo_sel == "Error de audio / códec":
+        return any(k in det_l for k in ("[aac", "[ac3", "[eac3", "[mp3", "audio", "sample rate", "channel mode", "decode error")) and "incompleto" not in det_l
+    if tipo_sel == "Error de vídeo / frames":
+        return any(k in det_l for k in ("[h264", "[hevc", "[mpeg4", "[msmpeg4", "nal unit", "time_scale", "intra4x4", "error at mb", "truncating packet", "sin pista de vídeo"))
+    if tipo_sel == "Timeout / Lectura":
+        return "timeout" in est_l or "lectura" in est_l or "timeout" in det_l
+    return True
+
 def recargar_tabla(app):
     for item in app.tree.get_children():
         app.tree.delete(item)
     app.rutas_reales_tree.clear()
     ignorar = app.var_ignorar_micro.get()
     umbral_aud = int(str(app.var_umbral_audio.get()).replace("%", "") or 0)
+    q_txt = (app.var_busqueda_txt.get().strip().lower() if getattr(app, "var_busqueda_txt", None) else "")
+    tipo_sel = (app.var_filtro_dano.get() if getattr(app, "var_filtro_dano", None) else "Todos")
+
     analizados = app.db.obtener_analizados()
     carpetas_ign = [os.path.normcase(os.path.normpath(d)) for d in app.config.get("carpetas_ignoradas", list())]
 
+    tot_visibles = 0
+    tot_filtrados = 0
     for ruta, datos_reg in analizados.items():
         tam_b, estado, detalle = datos_reg[0], datos_reg[1], datos_reg[2]
         ruta_nc = os.path.normcase(os.path.normpath(ruta))
@@ -60,10 +84,22 @@ def recargar_tabla(app):
         if estado not in ("OK", "IGNORADO"):
             if debe_ocultar_detalle(detalle, ignorar, umbral_aud):
                 continue
+            tot_visibles += 1
+            if not _coincide_tipo_dano(tipo_sel, estado, detalle):
+                continue
+            if q_txt and (q_txt not in ruta.lower() and q_txt not in (detalle or "").lower()):
+                continue
+            tot_filtrados += 1
             det_hms = re.sub(r"\b(\d{2,3}):(\d{2})\b", lambda m: fmt_hms(int(m.group(1))*60 + int(m.group(2))) if int(m.group(1)) >= 60 else m.group(0), detalle)
             tag_sev = clasificar_severidad(estado, detalle)
             iid = app.tree.insert("", tk.END, values=(formatear_estado_visual(estado, detalle), formatear_tamano(tam_b), formatear_duracion_columna(detalle), censurar_ruta(ruta), det_hms), tags=(tag_sev,))
             app.rutas_reales_tree[iid] = ruta
+
+    if getattr(app, "var_conteo_busq", None):
+        if q_txt or tipo_sel != "Todos":
+            app.var_conteo_busq.set(f"Mostrando {tot_filtrados} de {tot_visibles}")
+        else:
+            app.var_conteo_busq.set(f"Total: {tot_visibles}")
 
 class ToolTip:
     def __init__(self, widget, texto):
