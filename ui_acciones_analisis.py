@@ -52,38 +52,69 @@ def lanzar_ondas_hilo(app, videos):
 
 
 def lanzar_reanalisis_hilo(app, items):
-    mostrar_overlay(app, "Reanalizando seleccionados", f"Procesando {len(items)} archivo(s)...")
+    if not items:
+        return
+
+    # Comprobar antes de lanzar el hilo qué archivos existen y cuáles ya no están en disco
+    existentes = []
+    inexistentes = []
+    for iid, ruta in items:
+        if ruta and os.path.exists(ruta):
+            existentes.append((iid, ruta))
+        else:
+            inexistentes.append((iid, ruta))
+
+    if inexistentes:
+        ejemplos = "\n".join(f"  • {os.path.basename(r)}" for _, r in inexistentes[:10])
+        if len(inexistentes) > 10:
+            ejemplos += f"\n  ... y {len(inexistentes) - 10} más."
+        if messagebox.askyesno(
+            "Archivos no encontrados",
+            f"Los siguientes {len(inexistentes)} archivo(s) seleccionado(s) ya no existen en el disco (o su unidad está desconectada):\n\n"
+            f"{ejemplos}\n\n"
+            "¿Deseas quitarlos de la lista y de la base de datos?"
+        ):
+            for iid, ruta in inexistentes:
+                app.db.eliminar_registro(ruta)
+                if app.tree.exists(iid):
+                    app.tree.delete(iid)
+                app.rutas_reales_tree.pop(iid, None)
+            app.actualizar_estado_ui(f"🗑️ Eliminado(s) {len(inexistentes)} registro(s) inexistente(s) de la lista.")
+
+    if not existentes:
+        return
+
+    mostrar_overlay(app, "Reanalizando seleccionados", f"Analizando {len(existentes)} archivo(s)...")
     def _run():
-        pct = 10 if app.var_porcentaje.get() in ("Fast", "Turbo") else int(app.var_porcentaje.get())
-        seg = int(app.var_segundos.get())
-        hw = None if app.var_hwaccel.get() == "none" else app.var_hwaccel.get()
-        ign = bool(app.var_ignorar_micro.get())
-        rep = 0; no_disp = 0; lista_no_disp = []
-        for iid, ruta in items:
-            actualizar_overlay(app, f"Analizando {os.path.basename(ruta)}...")
-            if not os.path.exists(ruta):
-                no_disp += 1
-                continue
-            tam = os.path.getsize(ruta) if os.path.exists(ruta) else -1
-            res = analizar_video_individual(ruta, tam, pct, seg, hw, ign, threading.Event())
-            if res:
-                _, tam, est, det = res
-                app.db.guardar_resultado(ruta, tam, est, det)
-                umbral_aud = int(str(app.var_umbral_audio.get()).replace("%", "") or 0)
-                if est in ("OK", "IGNORADO") or debe_ocultar_detalle(det, ign, umbral_aud):
-                    rep += 1
-                    app.root.after(0, lambda i=iid: app.tree.delete(i) if app.tree.exists(i) else None)
-                else:
-                    app.root.after(0, lambda i=iid, e=est, r=censurar_ruta(ruta), d=det: app.tree.item(i, values=(formatear_estado_visual(e, d), formatear_tamano(tam), formatear_duracion_columna(d), r, d), tags=(clasificar_severidad(e, d),)))
-        ocultar_overlay(app)
-        extra_nd = f" | {no_disp} no disponible(s) (unidad desconectada, conservados)" if no_disp > 0 else ""
-        app.actualizar_estado_ui(f"Reanalisis completado: {rep}/{len(items)} reparados{extra_nd}.")
-        if no_disp > 0:
-            ejemplos = "\n".join(f"  • {x}" for x in lista_no_disp[:8])
-            app.root.after(0, lambda n=no_disp, ej=ejemplos: messagebox.showwarning(
-                "Archivo(s) no disponible(s)",
-                f"No se pudieron reanalizar {n} archivo(s) porque ya no existen o la unidad está desconectada:\n\n{ej}\n\n(Se ha conservado su registro en la lista)." 
-            ))
+        rep = 0
+        try:
+            for iid, ruta in existentes:
+                nombre = os.path.basename(ruta)
+                actualizar_overlay(app, f"Reanalizando {nombre}...")
+                tam_act = os.path.getsize(ruta)
+                pct_aud = -1 if app.var_porcentaje.get() in ("Fast", "Turbo") else int(app.var_porcentaje.get())
+                seg_aud = int(app.var_segundos.get())
+                hw_aud = None if app.var_hwaccel.get() == "none" else app.var_hwaccel.get()
+                ign_aud = bool(app.var_ignorar_micro.get())
+
+                res = analizar_video_individual(ruta, tam_act, pct_aud, seg_aud, hw_aud, ign_aud, threading.Event())
+                if res:
+                    _, t_re, est_re, det_re = res
+                    app.db.guardar_resultado(ruta, t_re, est_re, det_re)
+                    if est_re == "OK":
+                        rep += 1
+                        app.root.after(0, lambda i=iid: app.tree.delete(i) if app.tree.exists(i) else None)
+                    else:
+                        app.root.after(0, lambda i=iid, e=est_re, tm=t_re, r=censurar_ruta(ruta), d=det_re: (
+                            app.tree.item(i, values=(formatear_estado_visual(e, d), formatear_tamano(tm), formatear_duracion_columna(d), r, d), tags=(clasificar_severidad(e, d),))
+                            if app.tree.exists(i) else None
+                        ))
+        except Exception as ex:
+            app.root.after(0, lambda e=str(ex): messagebox.showerror("Error al reanalizar", e))
+        finally:
+            ocultar_overlay(app)
+
+        app.actualizar_estado_ui(f"Reanálisis completado: {rep}/{len(existentes)} reparado(s).")
     threading.Thread(target=_run, daemon=True).start()
 # === FIN ACCIÓN ===
 

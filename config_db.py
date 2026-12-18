@@ -22,6 +22,9 @@ EXTENSIONES = {
 }
 
 FALSOS_POSITIVOS = (
+    "PPS id out of range",
+    "SPS 0 does not exist",
+    "Profile 5 RPUs should not use NLQ",
     "Missing reference picture",
     "missing picture in access unit",
     "Decoding requested, but no decoder found",
