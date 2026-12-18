@@ -124,7 +124,9 @@ def abrir_dialogo_trasplante_completo(app, d1, d2):
         mostrar_overlay(app, "Montando MKV personalizado", f"Empaquetando pistas en {nom_dest} (-c copy)...")
 
         def _worker():
-            temp_out = os.path.join(os.path.dirname(ruta_dest), f"TEMP_MONTAJE_{os.path.splitext(nom_dest)[0]}.mkv")
+            ext_dest = os.path.splitext(nom_dest)[1].lower() or ".mkv"
+            es_mp4 = ext_dest in (".mp4", ".m4v", ".mov")
+            temp_out = os.path.join(os.path.dirname(ruta_dest), f"TEMP_MONTAJE_{os.path.splitext(nom_dest)[0]}{ext_dest}")
             try:
                 idx_in_vid = 0 if base_num == 1 else 1
                 cmd = ["ffmpeg", "-y", "-v", "error", "-i", d1["ruta"], "-i", d2["ruta"]]

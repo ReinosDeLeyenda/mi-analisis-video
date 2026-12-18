@@ -165,7 +165,9 @@ def _ejecutar_trasplante_audio(app, ruta_origen, idx_a_orig, ruta_destino, idx_a
 
     mostrar_overlay(app, "Trasplantando pista de audio", f"Copiando Audio #{idx_a_orig + 1} hacia {nom_dest}...")
     def _worker():
-        temp_out = os.path.join(os.path.dirname(ruta_destino), f"TEMP_TRASP_{os.path.splitext(nom_dest)[0]}.mkv")
+        ext_dest = os.path.splitext(nom_dest)[1].lower() or ".mkv"
+        es_mp4 = ext_dest in (".mp4", ".m4v", ".mov")
+        temp_out = os.path.join(os.path.dirname(ruta_destino), f"TEMP_TRASP_{os.path.splitext(nom_dest)[0]}{ext_dest}")
         try:
             rp = subprocess.run(
                 ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=index,codec_type,duration:stream_tags=language,title,DURATION", "-of", "json", ruta_destino],
@@ -192,7 +194,10 @@ def _ejecutar_trasplante_audio(app, ruta_origen, idx_a_orig, ruta_destino, idx_a
                 else:
                     map_args.extend(["-map", f"0:a:{i_a}"])
 
-            map_args.extend(["-map", "0:s?", "-map", "0:t?", "-c", "copy"])
+            if es_mp4:
+                map_args.extend(["-map", "0:s?", "-c:v", "copy", "-c:a", "copy", "-c:s", "mov_text"])
+            else:
+                map_args.extend(["-map", "0:s?", "-map", "0:t?", "-c", "copy"])
             if dur_dest > 10:
                 map_args.extend(["-t", f"{dur_dest:.2f}"])
 
