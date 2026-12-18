@@ -1,3 +1,4 @@
+import time
 from PIL import Image, ImageTk
 import json
 import os
@@ -198,7 +199,7 @@ def _lanzar_reescalado_hilo(app, ruta_video, modo, alto_obj):
 
     cancel_ev = threading.Event()
     proc_activo = [None]
-    estado_prev = {"dir_out": None, "total_frames": 0, "fase": "Preparando..."}
+    estado_prev = {"dir_out": None, "total_frames": 0, "fase": "Preparando...", "t_inicio": time.monotonic(), "fps_str": "24000/1001"}
 
     oscuro = bool(getattr(app, "var_modo_oscuro", None) and app.var_modo_oscuro.get())
     pal = obtener_paleta(oscuro)
@@ -261,10 +262,86 @@ def _lanzar_reescalado_hilo(app, ruta_video, modo, alto_obj):
                 pass
 
     win_prev.protocol("WM_DELETE_WINDOW", _cancelar_proceso)
+    def _guardar_clip_muestra():
+        if cancel_ev.is_set():
+            return
+        btn_muestra.config(state=tk.DISABLED, text="⏳ Generando clip...")
+        muestra_out = f"{base}_{etiq_res}{etiq_ia}_MUESTRA.mkv"
+
+        def _wrk_clip():
+            tmp_clip_dir = None
+            try:
+                d_out = estado_prev.get("dir_out")
+                fps_s = estado_prev.get("fps_str", "24000/1001")
+                if d_out and os.path.isdir(d_out):
+                    archivos = sorted([fn for fn in os.listdir(d_out) if fn.lower().endswith(".png")])
+                    # Usar hasta el penúltimo fotograma ya escrito en disco
+                    listos = archivos[:-1] if len(archivos) > 1 else archivos
+                    if len(listos) < 12:
+                        app.root.after(0, lambda: messagebox.showinfo("Aún pocos fotogramas", "Espera unos segundos más a que haya al menos 12 fotogramas procesados."))
+                        return
+                    tmp_clip_dir = tempfile.mkdtemp(prefix="clip_ia_")
+                    for idx_c, fn in enumerate(listos, start=1):
+                        shutil.copy2(os.path.join(d_out, fn), os.path.join(tmp_clip_dir, f"c_{idx_c:08d}.png"))
+
+                    num_f, den_f = (fps_s.split("/") + ["1"])[:2]
+                    fps_val = float(num_f) / max(1.0, float(den_f))
+                    dur_clip = len(listos) / max(1.0, fps_val)
+
+                    cmd_c = [
+                        "ffmpeg", "-y", "-v", "error",
+                        "-framerate", fps_s, "-i", os.path.join(tmp_clip_dir, "c_%08d.png"),
+                        "-i", ruta_video,
+                        "-map", "0:v:0", "-map", "1:a?", "-t", f"{dur_clip:.2f}",
+                        "-vf", f"scale=-2:{alto_obj}:flags=lanczos",
+                        "-c:v", "libx264", "-crf", "17", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+                        "-c:a", "copy", muestra_out
+                    ]
+                else:
+                    # En modo FFmpeg rápido, generar clip de 15 segundos al instante
+                    vf_c = f"scale=-2:{alto_obj}:flags=lanczos,unsharp=5:5:0.8:3:3:0.4"
+                    cmd_c = [
+                        "ffmpeg", "-y", "-v", "error", "-i", ruta_video, "-t", "15",
+                        "-map", "0:v:0", "-map", "0:a?",
+                        "-vf", vf_c, "-c:v", "libx264", "-crf", "18", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+                        "-c:a", "copy", muestra_out
+                    ]
+
+                rc_c = subprocess.run(cmd_c, capture_output=True, text=True, timeout=60, creationflags=subprocess_flags())
+                if rc_c.returncode == 0 and os.path.exists(muestra_out):
+                    def _preg_abrir():
+                        if messagebox.askyesno("Clip de muestra guardado", f"Muestra guardada en:\n{censurar_ruta(muestra_out)}\n\n¿Quieres abrirla ahora para ver cómo va quedando?"):
+                            if sys.platform.startswith("win"):
+                                os.startfile(muestra_out)
+                            elif sys.platform == "darwin":
+                                subprocess.Popen(["open", muestra_out])
+                            else:
+                                subprocess.Popen(["xdg-open", muestra_out])
+                    app.root.after(0, _preg_abrir)
+                else:
+                    err_c = (rc_c.stderr or "No se pudo crear el clip")[:200]
+                    app.root.after(0, lambda e=err_c: messagebox.showerror("Error generando muestra", e))
+            except Exception as ex_c:
+                app.root.after(0, lambda e=str(ex_c): messagebox.showerror("Error generando muestra", e))
+            finally:
+                if tmp_clip_dir and os.path.exists(tmp_clip_dir):
+                    shutil.rmtree(tmp_clip_dir, ignore_errors=True)
+                app.root.after(0, lambda: (btn_muestra.config(state=tk.NORMAL, text="💾 Guardar muestra ahora (ver clip)") if win_prev.winfo_exists() else None))
+
+        threading.Thread(target=_wrk_clip, daemon=True).start()
+
     bar_p = ttk.Frame(frm_p)
     bar_p.pack(fill=tk.X)
-    ttk.Button(bar_p, text="🔄 Actualizar vista previa ahora", command=_refrescar_vista_previa).pack(side=tk.LEFT)
+    ttk.Button(bar_p, text="🔄 Actualizar vista previa ahora", command=_refrescar_vista_previa).pack(side=tk.LEFT, padx=(0, 6))
+    btn_muestra = ttk.Button(bar_p, text="💾 Guardar muestra (disponible en 30s)", command=_guardar_clip_muestra, state=tk.DISABLED)
+    btn_muestra.pack(side=tk.LEFT, padx=(0, 6))
     ttk.Button(bar_p, text="🛑 Cancelar reescalado", command=_cancelar_proceso).pack(side=tk.RIGHT)
+
+    def _habilitar_btn_muestra():
+        if not cancel_ev.is_set() and win_prev.winfo_exists():
+            btn_muestra.config(state=tk.NORMAL, text="💾 Guardar muestra ahora (ver clip)")
+
+    win_prev.after(30000, _habilitar_btn_muestra)
     win_prev.after(3000, _refrescar_vista_previa)
 
     def _ejecutar_cancellable(cmd, cwd=None):
@@ -283,6 +360,7 @@ def _lanzar_reescalado_hilo(app, ruta_video, modo, alto_obj):
             )
             st_v = (json.loads(rp.stdout or "{}").get("streams") or [{}])[0]
             fps_str = st_v.get("r_frame_rate", "24000/1001")
+            estado_prev["fps_str"] = fps_str
             try:
                 estado_prev["total_frames"] = int(st_v.get("nb_frames", 0) or 0)
             except Exception:

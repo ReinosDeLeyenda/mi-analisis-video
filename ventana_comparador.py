@@ -369,5 +369,5 @@ def _mostrar_ventana_comparacion(app, d1, d2, onda1=None, onda2=None, res_voces=
         threading.Thread(target=_wrk, daemon=True).start()
 
     ttk.Button(btn_bar, text="🔄 Reanalizar voces (100% profundo)", command=_reanalizar_voces_100).pack(side=tk.LEFT, padx=(0, 6))
-    ttk.Button(btn_bar, text="🧬 Trasplantar pistas / montar MKV...", command=lambda: abrir_dialogo_trasplante_completo(app, d1, d2)).pack(side=tk.LEFT, padx=(0, 6))
+    ttk.Button(btn_bar, text="🧬 Trasplantar pistas / montar vídeo...", command=lambda: abrir_dialogo_trasplante_completo(app, d1, d2)).pack(side=tk.LEFT, padx=(0, 6))
     ttk.Button(btn_bar, text="Cerrar", command=win.destroy).pack(side=tk.RIGHT)

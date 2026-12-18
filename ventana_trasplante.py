@@ -15,7 +15,7 @@ def abrir_dialogo_trasplante_completo(app, d1, d2):
     pal = obtener_paleta(oscuro)
 
     win = tk.Toplevel(app.root)
-    win.title("🧬 Trasplantar Pistas / Montar MKV (Audio, Subtítulos y Capítulos)")
+    win.title("🧬 Trasplantar Pistas / Montar Vídeo (Audio, Subtítulos y Capítulos)")
     win.geometry("820x640")
     win.resizable(True, True)
     win.configure(bg=pal["bg"])
@@ -112,7 +112,7 @@ def abrir_dialogo_trasplante_completo(app, d1, d2):
             return
 
         if not messagebox.askyesno(
-            "Confirmar Montaje MKV",
+            "Confirmar Montaje de Vídeo",
             f"Se montará el nuevo archivo sobre:\n{nom_dest}\n\n"
             f"• Vídeo base: Vídeo {base_num}\n"
             f"• Pistas de audio: {len(auds_sel)} | Subtítulos: {len(subs_sel)}\n"
@@ -121,7 +121,7 @@ def abrir_dialogo_trasplante_completo(app, d1, d2):
             return
 
         win.destroy()
-        mostrar_overlay(app, "Montando MKV personalizado", f"Empaquetando pistas en {nom_dest} (-c copy)...")
+        mostrar_overlay(app, "Montando vídeo personalizado", f"Empaquetando pistas en {nom_dest} (-c copy)...")
 
         def _worker():
             ext_dest = os.path.splitext(nom_dest)[1].lower() or ".mkv"
@@ -164,7 +164,7 @@ def abrir_dialogo_trasplante_completo(app, d1, d2):
                     ok_b, info_b = _validar_y_reemplazar_con_bak(ruta_dest, temp_out, dur_dest)
                     ocultar_overlay(app)
                     if ok_b:
-                        app.actualizar_estado_ui(f"✅ Montaje MKV completado en {nom_dest}.")
+                        app.actualizar_estado_ui(f"✅ Montaje completado en {nom_dest}.")
                         app.root.after(0, lambda: messagebox.showinfo("Montaje Completado", f"Archivo montado con éxito:\n{censurar_ruta(info_b)}\n\n(Original guardado como .bak)"))
                     else:
                         app.root.after(0, lambda e=info_b: messagebox.showerror("Validación fallida", f"No se reemplazó el archivo:\n{e}"))
@@ -186,5 +186,5 @@ def abrir_dialogo_trasplante_completo(app, d1, d2):
 
     btn_f = ttk.Frame(frm)
     btn_f.pack(fill=tk.X)
-    ttk.Button(btn_f, text="✅ Montar MKV con pistas seleccionadas", command=_lanzar_montaje).pack(side=tk.LEFT)
+    ttk.Button(btn_f, text="✅ Montar vídeo con pistas seleccionadas", command=_lanzar_montaje).pack(side=tk.LEFT)
     ttk.Button(btn_f, text="Cancelar", command=win.destroy).pack(side=tk.RIGHT)
