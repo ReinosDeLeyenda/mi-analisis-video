@@ -1,3 +1,4 @@
+from ventana_reescalado import abrir_dialogo_reescalado
 from ui_overlay import recargar_tabla
 from ventana_comparador import abrir_comparador_dos_videos
 import os
@@ -109,7 +110,7 @@ def construir_ventana_principal(app):
         app.btn_iniciar.grid(row=0, column=0, padx=3, pady=2, sticky="ew")
         app.btn_detener = ttk.Button(f_ctrl, text="⏸️ Pausar / Detener", command=app.detener_escaneo, state=tk.DISABLED)
         app.btn_detener.grid(row=1, column=0, padx=3, pady=2, sticky="ew")
-        ttk.Button(f_ctrl, text="🔄 Reanalizar Selec.", command=app.reanalizar_seleccionado).grid(row=2, column=0, padx=3, pady=2, sticky="ew")
+        ttk.Button(f_ctrl, text="✨ Reescalar Vídeo", command=lambda: abrir_dialogo_reescalado(app)).grid(row=2, column=0, padx=3, pady=2, sticky="ew")
         ttk.Button(f_ctrl, text="📄 Exportar CSV", command=app.exportar_csv).grid(row=3, column=0, padx=3, pady=2, sticky="ew")
         app.btn_reiniciar = ttk.Button(f_ctrl, text="🗑️ Borrar Progreso", command=app.borrar_progreso)
         app.btn_reiniciar.grid(row=4, column=0, padx=3, pady=(4, 1), sticky="ew")
