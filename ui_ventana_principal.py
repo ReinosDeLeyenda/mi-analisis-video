@@ -12,6 +12,7 @@ except ImportError:
 from ui_acciones import (
     lanzar_ondas_hilo,
     lanzar_recorte_hilo,
+    lanzar_remux_hilo,
     lanzar_reparacion_profunda_hilo,
 )
 from ui_estadisticas import abrir_ventana_estadisticas
@@ -159,6 +160,7 @@ def construir_ventana_principal(app):
         app.menu.add_command(label="Pegar audio (rellenar pista incompleta)", command=lambda: app.iniciar_pegar_audio(app._ruta_sel()) if app._ruta_sel() else None)
         app.menu.add_command(label="🎙️ Comparar / Eliminar pistas duplicadas", command=app.comparar_pistas_seleccionado)
         app.menu.add_separator()
+        app.menu.add_command(label="📦 Remuxear contenedor limpio (-c copy, sin capítulos rotos)", command=lambda: lanzar_remux_hilo(app, [app._ruta_fila(i) for i in app.tree.selection()]))
         app.menu.add_command(label="Reparar videos muy rotos (reconstruccion profunda)", command=lambda: lanzar_reparacion_profunda_hilo(app, [app._ruta_fila(i) for i in app.tree.selection()]))
         submenu_rean = tk.Menu(app.menu, tearoff=0)
         submenu_rean.add_command(label="🔄 Reanálisis estándar (configuración actual)", command=app.reanalizar_seleccionado)

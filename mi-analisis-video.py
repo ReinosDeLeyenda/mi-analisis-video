@@ -137,8 +137,8 @@ class VideoAuditorApp:
         self.guardar_config_actual()
         self.escaneando = True
         self.stop_event.clear()
-        self.btn_iniciar.config(state=tk.DISABLED)
-        self.btn_detener.config(state=tk.NORMAL)
+        self.btn_iniciar.config(state=tk.DISABLED, text="🟢 Escaneando...", style="Green.TButton")
+        self.btn_detener.config(state=tk.NORMAL, text="🔴 Pausar / Detener", style="Red.TButton")
         threading.Thread(target=self._hilo_escaneo, daemon=True).start()
 
     def detener_escaneo(self):
@@ -180,7 +180,7 @@ class VideoAuditorApp:
                         if fp in prev and prev[fp][0] == tam: salt += 1
                         else: pend.append((fp, tam))
         if not pend:
-            self.safe_after(0, lambda: (self.btn_iniciar.config(state=tk.NORMAL), self.btn_detener.config(state=tk.DISABLED), self.var_estado.set(f"Al dia ({salt} saltados).")))
+            self.safe_after(0, lambda: (self.btn_iniciar.config(state=tk.NORMAL, text="▶️ Iniciar / Reanudar", style="TButton"), self.btn_detener.config(state=tk.DISABLED, text="⏸️ Pausar / Detener", style="TButton"), self.var_estado.set(f"Al dia ({salt} saltados).")))
             return
         self.safe_after(0, lambda: self.progress.config(maximum=len(pend), value=0))
         pct, seg, hw, ign = (-1 if self.var_porcentaje.get() in ("Fast", "Turbo") else int(self.var_porcentaje.get())), int(self.var_segundos.get()), None if self.var_hwaccel.get() == "none" else self.var_hwaccel.get(), bool(self.var_ignorar_micro.get())
@@ -227,7 +227,7 @@ class VideoAuditorApp:
         finally:
             ex.shutdown(wait=False, cancel_futures=True)
         msg_fin = "Escaneo pausado." if self.stop_event.is_set() else "Escaneo finalizado."
-        self.root.after(0, lambda m=msg_fin: (self.btn_iniciar.config(state=tk.NORMAL), self.btn_detener.config(state=tk.DISABLED), self.var_estado.set(m)))
+        self.root.after(0, lambda m=msg_fin: (self.btn_iniciar.config(state=tk.NORMAL, text="▶️ Iniciar / Reanudar", style="TButton"), self.btn_detener.config(state=tk.DISABLED, text="⏸️ Pausar / Detener", style="TButton"), self.var_estado.set(m)))
 
     def actualizar_estado_ui(self, txt): self.safe_after(0, lambda: self.var_estado.set(txt))
     def mostrar_menu_contextual(self, ev): return ui_tabla.mostrar_menu_contextual(self, ev)

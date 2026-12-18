@@ -8,6 +8,7 @@ from ui_acciones_audio import (
 from ui_acciones_reparacion import (
     _validar_y_reemplazar_con_bak,
     lanzar_recorte_hilo,
+    lanzar_remux_hilo,
     lanzar_reparacion_profunda_hilo,
     verificar_negro_desde,
 )

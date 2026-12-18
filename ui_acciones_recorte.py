@@ -224,3 +224,82 @@ def lanzar_recorte_hilo(app, rutas):
             app.root.after(0, _sugerir)
     threading.Thread(target=_run, daemon=True).start()
 # === FIN ACCIÓN ===
+
+def lanzar_remux_hilo(app, rutas):
+    rutas = [r for r in (rutas or []) if r and os.path.exists(r)]
+    if not rutas:
+        messagebox.showwarning("Archivo no disponible", "Ninguno de los archivos seleccionados existe actualmente en el disco.")
+        return
+
+    if not messagebox.askyesno(
+        "Confirmar Remux Limpio (-c copy)",
+        f"Se va a reempaquetar el contenedor de {len(rutas)} archivo(s) sin recodificar (-c copy), eliminando referencias rotas de capítulos QuickTime/MP4:\n\n"
+        "• Se conservarán vídeo, audios, subtítulos y fuentes.\n"
+        "• Cada original se guardará como .bak sin sobrescribir.\n\n"
+        "¿Deseas continuar?"
+    ):
+        return
+
+    mostrar_overlay(app, "Remuxeando contenedor limpio", f"Procesando {len(rutas)} archivo(s) (-c copy)...")
+    def _run():
+        ok_list, fail_list = [], []
+        try:
+            for ruta_video in rutas:
+                nombre = os.path.basename(ruta_video)
+                ext = os.path.splitext(nombre)[1] or ".mkv"
+                temp_out = os.path.join(os.path.dirname(ruta_video), f"TEMP_REMUX_{os.path.splitext(nombre)[0]}{ext}")
+                try:
+                    actualizar_overlay(app, f"Remuxeando {nombre}...")
+                    rp = subprocess.run(
+                        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", ruta_video],
+                        capture_output=True, text=True, timeout=15, creationflags=subprocess_flags()
+                    )
+                    dur_orig = float((rp.stdout or "0").strip() or 0)
+
+                    cmd = [
+                        "ffmpeg", "-y", "-v", "error", "-i", ruta_video,
+                        "-map", "0:v", "-map", "0:a?", "-map", "0:s?", "-map", "0:t?",
+                        "-map_metadata", "0", "-map_chapters", "-1", "-c", "copy", temp_out
+                    ]
+                    res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=None, creationflags=subprocess_flags())
+                    if res.returncode == 0 and os.path.exists(temp_out):
+                        ok_b, info_b = _validar_y_reemplazar_con_bak(ruta_video, temp_out, dur_orig)
+                        if ok_b:
+                            ok_list.append(nombre)
+                            tam_n = os.path.getsize(ruta_video)
+                            pct_a = -1 if app.var_porcentaje.get() in ("Fast", "Turbo") else int(app.var_porcentaje.get())
+                            seg_a = int(app.var_segundos.get())
+                            hw_a = None if app.var_hwaccel.get() == "none" else app.var_hwaccel.get()
+                            ign_a = bool(app.var_ignorar_micro.get())
+                            res_re = analizar_video_individual(ruta_video, tam_n, pct_a, seg_a, hw_a, ign_a, threading.Event())
+                            if res_re:
+                                _, t_re, est_re, det_re = res_re
+                                app.db.guardar_resultado(ruta_video, t_re, est_re, det_re)
+                                iids = [k for k, v in app.rutas_reales_tree.items() if v == ruta_video]
+                                if est_re == "OK":
+                                    for i_m in iids:
+                                        app.root.after(0, lambda i=i_m: app.tree.delete(i) if app.tree.exists(i) else None)
+                        else:
+                            fail_list.append(f"{nombre}: {info_b}")
+                    else:
+                        err_t = (res.stderr or "Error FFmpeg")[:180]
+                        fail_list.append(f"{nombre}: {err_t}")
+                except Exception as ex_i:
+                    fail_list.append(f"{nombre}: {str(ex_i)[:180]}")
+                finally:
+                    if os.path.exists(temp_out):
+                        try: os.remove(temp_out)
+                        except Exception: pass
+        finally:
+            ocultar_overlay(app)
+
+        app.actualizar_estado_ui(f"Remux completado: {len(ok_list)}/{len(rutas)} archivo(s) OK.")
+        if ok_list or fail_list:
+            partes = []
+            if ok_list:
+                partes.append(f"✅ Remuxeados correctamente ({len(ok_list)}):\n" + "\n".join(f"  • {x}" for x in ok_list[:15]))
+            if fail_list:
+                partes.append(f"❌ Fallos al remuxear ({len(fail_list)}):\n" + "\n".join(f"  • {x}" for x in fail_list[:15]))
+            app.root.after(0, lambda m="\n\n".join(partes): messagebox.showinfo("Resultado del Remux Limpio", m))
+
+    threading.Thread(target=_run, daemon=True).start()
