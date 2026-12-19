@@ -271,7 +271,7 @@ def _elegir_pista_donante_ui(app, nombre_vid, idx_corta, detalles, mejor_idx, mo
         ttk.Label(frm, text=f"Archivo: {nombre_vid}", font=("Segoe UI", 9, "bold")).pack(anchor="w")
         ttk.Label(frm, text=f"La pista Audio #{idx_corta+1} está incompleta y hay varias pistas completas disponibles:", font=("Segoe UI", 9)).pack(anchor="w", pady=(2, 6))
 
-        lbl_rec = ttk.Label(frm, text=f"💡 Sugerencia automática: Audio #{mejor_idx+1} ({motivo_ganador})", font=("Segoe UI", 8.5, "bold"), foreground="#1f77b4")
+        lbl_rec = ttk.Label(frm, text=f"💡 Sugerencia automática: Audio #{mejor_idx+1} ({motivo_ganador})", font=("Segoe UI", 9, "bold"), foreground="#1f77b4")
         lbl_rec.pack(anchor="w", pady=(0, 8))
 
         var_opcion = tk.IntVar(value=mejor_idx)
